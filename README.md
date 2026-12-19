@@ -15,14 +15,15 @@
 - Outgoing payments ("send 0.1 to Aidar") become a draft with five visible safety checks (testnet address, shielded only, per-transfer limit, sufficient balance incl. fee, amount and recipient literally present in the phrase — an optional local LLM cannot inject an address or amount). Nothing is sent without an explicit click.
 - Verified on real testnet on 18 Dec 2026: two invoices paid from a separate wallet and detected automatically (txids in section 6).
 - Privacy: amounts, addresses and memos travel in shielded transactions; menu, rates and sales history are stored only locally in `zeckassa-data/`. Transparent addresses are refused by default.
-- Run: `cargo test` (34 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingo-cli cargo run -- --wallet zingo serve` for real testnet.
+- Run: `cargo test` (34 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve` for real testnet.
 - Browser demo (no real money, simulated wallet): https://zecagent-kassa-demo.vercel.app — the real testnet version runs locally.
 - AI assistants (Claude and Codex) helped write the code; see section 7.
 
 ## 1. Team
 
-- Name: _впиши своё имя_
-- Role: разработка (Rust-сервер, веб-касса), демо
+- Name: Кадылбеков Сабыржан — Role: разработка и демо
+- Name: Тлеген Саян — Role: разработка и демо
+- Name: Темирбек Аян — Role: разработка и демо
 
 ## 2. Project Description
 
@@ -93,7 +94,8 @@
   cd zingolib
   cargo build --release --locked -p zingolib-cli
   cargo build --release --locked -p zl-netutils --features nym --bin nym-proxy
-  # оба файла окажутся в target/release/: zingo-cli и nym-proxy
+  # оба файла окажутся в target/release/: zingolib-cli и nym-proxy
+  # путь к zingolib-cli передай кассе в ZINGO_CLI
   ```
   zingo-cli v9 выходит в сеть только через mixnet Nym. При медленном интернете список узлов Nym (≈2.5 МБ) может не успеть скачаться за 15 секунд: тогда увеличь `DISCOVERY_TIMEOUT` в `crates/netutils/src/time.rs`.
 
@@ -109,7 +111,7 @@
 - **Commands to run the project:**
   ```bash
   cargo run -- serve                     # демо, http://127.0.0.1:8080
-  ZINGO_CLI=/path/to/zingo-cli cargo run -- --wallet zingo serve   # testnet
+  ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve   # testnet
   ```
   Командная строка:
   ```bash
@@ -132,7 +134,22 @@
   4. Экран покупателя показывает сумму и QR, после оплаты оба экрана показывают «Оплачено», продажа появляется в итогах дня и в разделе «Счета».
   5. Черновик с красными крестиками «лимит» и «хватает денег», кнопка отправки неактивна.
 
-### Проверено в настоящем testnet (18 декабря 2026)
+### Проверено в настоящем testnet: подтверждение, срок и версии QR (19 декабря 2026)
+
+Касса `--wallet zingo` и отдельный кошелёк покупателя (zingolib v9.0.0-rc.0, 0.125 TAZ из крана). Покупатель платил по ссылке ZIP-321 из QR: адрес, сумма и заметка взяты из ссылки. Все переводы касса нашла сама и отметила «Оплачено», затем «подтверждено в блоке».
+
+| Сценарий | Что проверили | Транзакция testnet |
+|---|---|---|
+| Оплата в срок | «Латте ×2, Американо», 4 100 ₸ → подтверждение по курсу 315 344 ₸ → 0.01300167 ZEC → оплачено, версия 1 | `ef4cc4ff2cd6252cad8e884981b26d405a1393b3e0da2ffd2ea7cbec385af81f` |
+| Обновление истёкшего счёта | «Латте ×2», 3 000 ₸: версия 1 (0.00952142 ZEC) истекла, QR отвечает 410 → новый курс 315 487 ₸ → версия 2 (0.00950911 ZEC, метка `INV:24u35c-2`), старый QR отвечает 409 → оплачено по версии 2 | `46b5ddfecf6632aee5b4b9b90f9b04da5a7d8af26ef601c62cb4e4d66ac182bb` |
+| Поздняя оплата старого QR | «Капучино», 1 400 ₸: счёт обновлён до версии 2, а покупатель заплатил по QR версии 1 (0.00444333 ZEC) → касса засчитала оплату версии 1 и пометила её как позднюю, один раз | `716f3a051c023ff0ad611f06c8add4d45d6600f64490ec17a344b338531a7273` |
+
+Итог дня в кассе: 3 оплаченных счёта, 0.02695411 ZEC, открытых счетов нет.
+- https://testnet.zcashexplorer.app/transactions/ef4cc4ff2cd6252cad8e884981b26d405a1393b3e0da2ffd2ea7cbec385af81f
+- https://testnet.zcashexplorer.app/transactions/46b5ddfecf6632aee5b4b9b90f9b04da5a7d8af26ef601c62cb4e4d66ac182bb
+- https://testnet.zcashexplorer.app/transactions/716f3a051c023ff0ad611f06c8add4d45d6600f64490ec17a344b338531a7273
+
+### Проверено в настоящем testnet: первая версия кассы (18 декабря 2026)
 
 Касса с `--wallet zingo` (zingolib v9.0.0-rc.0, mixnet Nym) и отдельный кошелёк покупателя с монетами из крана. Оба платежа касса нашла сама по метке `INV:` в зашифрованной заметке и отметила «Оплачено» после подтверждения в блоке:
 
@@ -151,7 +168,7 @@
 - **Known issues:** блок в Zcash ≈ 75 секунд, поэтому статус «Оплачено» появляется после того, как перевод увидит lightwalletd. Касса держит один `zingo-cli` запущенным в интерактивном режиме: первый запуск (подключение через Nym и синхронизация) занимает 1–3 минуты, дальше команды отвечают за секунды. Рассчитано на zingolib v9: в других версиях формат ответов может отличаться. Локальная модель Ollama необязательна и проверялась меньше, чем правила. Счёт получает статус «Оплачено», как только кошелёк увидел перевод (в том числе из mempool); подтверждение в блоке показывается отдельной пометкой «ждём блок» — для крупных сумм кассиру лучше дождаться, пока она исчезнет.
 - **Security and privacy assumptions:** веб-касса слушает только `127.0.0.1` и не имеет входа по паролю — рассчитана на компьютер кассира. Ключи кошелька хранит `zingo-cli` в своей папке, касса их не видит. Раз в 2 минуты касса запрашивает курс у CoinGecko (запрос без данных о кассе, но CoinGecko видит IP). Курс ₸→ZEC — только пересчёт цены, а не расчёт в тенге. Демо-режим (`--wallet demo`) — имитация: баланс в файле, кнопка «Оплатить (демо)» не создаёт транзакций; настоящие платежи — только с `--wallet zingo`.
 
-**Что сделано до хакатона и с ИИ.** Стартовый код трека (`zecagent`) дал идею и формат вызовов `zingo-cli`. ZecKassa написана заново. При разработке помогали ИИ-ассистенты Claude и Codex: архитектура, Rust-модули, веб-касса, тесты, браузерное демо. Я проверил работу, разбираюсь в коде и могу объяснить любую часть.
+**Что сделано до хакатона и с ИИ.** Стартовый код трека (`zecagent`) дал идею и формат вызовов `zingo-cli`. ZecKassa написана заново. При разработке помогали ИИ-ассистенты Claude и Codex: архитектура, Rust-модули, веб-касса, тесты, браузерное демо. Команда проверила работу, разбирается в коде и может объяснить любую часть.
 
 ## 8. Demo
 
