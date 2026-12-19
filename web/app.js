@@ -250,7 +250,10 @@ function renderInvoice(inv) {
   $("#invDesc").textContent = inv.description;
   const [main, sub] = sumLines(inv.amount, inv.kzt);
   setMain($("#invMain"), main, inv.kzt ? "" : "ZEC");
-  $("#invSub").textContent = inv.kzt && inv.rate ? sub + " по курсу 1 ZEC = " + fmtKzt(inv.rate) : sub;
+  const zecLine = $("#invZec");
+  zecLine.hidden = !inv.kzt;
+  if (inv.kzt) { setMain(zecLine, inv.amount, "ZEC"); $("#invSub").textContent = inv.rate ? "по курсу 1 ZEC ≈ " + fmtKzt(inv.rate) : ""; }
+  else $("#invSub").textContent = sub;
   const b = $("#invBadge");
   b.textContent = STATUS[inv.status];
   b.className = "badge " + BADGE[inv.status];
@@ -363,7 +366,8 @@ function showQuote(q, stale) {
   $("#cfKzt").textContent = fmtKzt(q.kzt);
   $("#cfRate").textContent = "1 ZEC ≈ " + fmtKzt(q.kzt_per_zec);
   $("#cfTtl").textContent = mmss(q.invoice_ttl);
-  setMain($("#cfAmount"), q.amount, "ZEC");
+  setMain($("#cfAmount"), fmtKzt(q.kzt));
+  setMain($("#cfZec"), q.amount, "ZEC");
   $("#cfPrev").textContent = q.previous_amount ? "Было " + q.previous_amount + " ZEC по прежнему курсу" : "";
   const b = $("#cfBadge");
   b.textContent = q.demo_rate ? "Демо-курс" : "Курс " + q.rate_source;
@@ -382,7 +386,7 @@ function renderAge() {
   $("#cfAge").textContent = ageText(quote.rate_age + Math.round((Date.now() - quote.got) / 1000));
 }
 $("#cfGo").addEventListener("click", async () => {
-  if (!quote) return;
+  if (!quote || (!quote.invoice && quote.cart !== cartKey())) return;
   const btn = $("#cfGo"), q = quote;
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
@@ -390,7 +394,7 @@ $("#cfGo").addEventListener("click", async () => {
     const out = q.invoice
       ? await api("/api/invoices/" + encodeURIComponent(q.invoice) + "/renew", { quote_id: q.id })
       : await api("/api/checkout", { quote_id: q.id });
-    if (out.type === "stale") return showQuote(out.quote, true);
+    if (out.type === "stale") return showQuote({ ...out.quote, cart: q.cart }, true);
     if (!q.invoice) { order.clear(); renderMenuGrid(); renderOrder(); }
     quote = null;
     showInvoice(out.invoice);
@@ -687,6 +691,7 @@ function renderOrder() {
       lineEls.clear();
       delete $("#orderKzt").dataset.v;
     });
+    syncQuote();
     return;
   }
   for (const [id, li] of lineEls) if (!order.has(id)) { lineEls.delete(id); shrink(li, () => li.remove(), 200); }
@@ -713,6 +718,31 @@ function renderOrder() {
   const total = lines.reduce((s, l) => s + l.p.kzt * l.qty, 0);
   tween($("#orderKzt"), total, fmtKzt);
   $("#orderZec").textContent = "≈ " + zecFor(total) + " ZEC, точная сумма — после проверки курса";
+  syncQuote();
+}
+
+// Подтверждение всегда про текущую корзину: поменяли корзину — касса заново считает сумму,
+// а кнопка подтверждения недоступна, пока новая сумма не пришла.
+const cartKey = () => JSON.stringify([...order]);
+const cartItems = () => [...order].map(([id, qty]) => ({ id, qty }));
+let requoteTimer = null, quoteSeq = 0;
+function syncQuote() {
+  if (!quote || quote.invoice || !current || current.pane !== "confirm" || quote.cart === cartKey()) return;
+  clearTimeout(requoteTimer);
+  if (!order.size) { quote = null; resetTicket(); return; }
+  $("#cfGo").disabled = true;
+  ticket.classList.add("is-requoting");
+  const seq = ++quoteSeq;
+  requoteTimer = setTimeout(async () => {
+    try {
+      const cart = cartKey();
+      const q = await api("/api/quote", { items: cartItems() });
+      if (seq !== quoteSeq || !current || current.pane !== "confirm") return;
+      showQuote({ ...q, cart });
+      pop($("#cfAmount"));
+    } catch (e) { if (seq === quoteSeq) showError(e.message); }
+    finally { if (seq === quoteSeq) ticket.classList.remove("is-requoting"); }
+  }, 350);
 }
 $("#orderClear").addEventListener("click", () => { order.clear(); renderMenuGrid(); renderOrder(); });
 $("#orderGo").addEventListener("click", async () => {
@@ -720,7 +750,8 @@ $("#orderGo").addEventListener("click", async () => {
   btn.setAttribute("aria-busy", "true");
   try {
     // сервер проверяет курс и считает сумму; заказ очистим, когда кассир подтвердит
-    showQuote(await api("/api/quote", { items: [...order].map(([id, qty]) => ({ id, qty })) }));
+    const cart = cartKey();
+    showQuote({ ...(await api("/api/quote", { items: cartItems() })), cart });
   } catch (e) { showError(e.message); }
   finally { btn.removeAttribute("aria-busy"); }
 });
