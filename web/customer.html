@@ -39,6 +39,8 @@
   .paid .done > * { animation: rise .5s var(--ease) both; }
   .paid .done > :nth-child(2) { animation-delay: .15s; }
   .paid .done > :nth-child(3) { animation-delay: .22s; }
+  .paid .done > :nth-child(4) { animation-delay: .32s; }
+  .gone { margin: 24px 0 0; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .ok { width: 88px; height: 88px; margin: 16px auto 0; border-radius: 50%; background: var(--green-bg); display: grid; place-items: center; }
   .ok svg { width: 44px; height: 44px; fill: none; stroke: var(--green); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; }
@@ -53,20 +55,19 @@
   .thanks { margin: 20px 0 4px; font-size: 30px; font-weight: 600; letter-spacing: -.01em; }
   .gone { margin: 40px 0; color: var(--text-2); font-size: 20px; }
   .back-btn {
-    position: fixed; top: 20px; left: 20px; display: inline-flex; align-items: center; gap: 6px;
-    height: 40px; padding: 0 16px 0 12px; border-radius: 999px; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 24px;
+    height: 44px; padding: 0 20px 0 14px; border-radius: 999px; text-decoration: none;
     border: 1px solid var(--line-2); background: var(--card); color: var(--text-2);
     font-size: 15px; font-weight: 500; transition: background-color .15s, color .15s;
   }
   .back-btn:hover { background: #f1f0ec; color: var(--text); }
   .back-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .back-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  @media (max-width: 520px) { body { padding: 76px 16px 16px; place-items: start center; } .sum { font-size: 44px; } .qr img { width: 220px; height: 220px; } }
+  @media (max-width: 520px) { body { padding: 16px; } .sum { font-size: 44px; } .qr img { width: 220px; height: 220px; } }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } .ok svg { stroke-dashoffset: 0; } }
 </style>
 </head>
 <body>
-<a class="back-btn" id="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>К кассе</a>
 <div class="wrap">
   <div class="card" id="card">
     <div class="front" id="front">
@@ -82,6 +83,7 @@
       <div class="ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></div>
       <p class="thanks">Спасибо, оплачено</p>
       <p class="desc" id="paidDesc"></p>
+      <a class="back-btn" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Вернуться к кассе</a>
     </div>
   </div>
 </div>
@@ -91,7 +93,8 @@ const id = decodeURIComponent(location.pathname.split("/").pop());
 const $ = (s) => document.querySelector(s);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
 // Экран открыт кнопкой из кассы — закрываем окно; открыт напрямую — переходим на кассу.
-$("#back").addEventListener("click", (e) => {
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".back-btn")) return;
   if (window.opener && !window.opener.closed) { e.preventDefault(); window.close(); }
 });
 let rate = 0;
@@ -109,7 +112,8 @@ function morph(change) {
   if (!reduced && h0 && Math.abs(h1 - h0) > 2) card.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 450, easing: "cubic-bezier(.22,.8,.2,1)" });
 }
 function gone(text) {
-  morph(() => $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text })));
+  const back = document.querySelector(".done .back-btn").cloneNode(true);
+  morph(() => $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text }), back));
   clearInterval(timer);
 }
 async function tick() {
