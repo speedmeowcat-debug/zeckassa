@@ -16,7 +16,7 @@
 //! GET  /api/sent                 отправленные переводы
 //! GET/POST /api/contacts         контакты
 //! GET/POST /api/menu             меню в тенге; POST /api/menu/{id}/delete
-//! POST /api/rate {kzt_per_zec}   курс вручную; POST /api/rate/refresh — с CoinGecko
+//! POST /api/rate {kzt_per_zec}   курс вручную; POST /api/rate/refresh — с CoinGecko (и так раз в 2 минуты)
 //! POST /api/checkout {items}     заказ из меню → счёт в тенге
 
 use std::sync::Arc;
@@ -198,6 +198,9 @@ async fn qr(State(a): Ap, Path(id): Path<String>) -> Result<Response, ApiError> 
     Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=3600")], svg).into_response())
 }
 
+/// Как часто касса сама обновляет курс, секунд.
+const RATE_EVERY: u64 = 120;
+
 /// Запуск: фоновая сверка счетов каждые `interval` секунд + HTTP-сервер.
 pub async fn run(agent: Arc<Agent>, bind: &str, interval: u64) -> anyhow::Result<()> {
     let watcher = agent.clone();
@@ -214,6 +217,20 @@ pub async fn run(agent: Arc<Agent>, bind: &str, interval: u64) -> anyhow::Result
                 Err(e) => eprintln!("  сверка упала: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+        }
+    });
+    // Курс ZEC → ₸: при запуске и затем каждые 2 минуты. Если CoinGecko
+    // недоступен, касса работает по последнему сохранённому курсу.
+    let rater = agent.clone();
+    tokio::spawn(async move {
+        loop {
+            let a = rater.clone();
+            match tokio::task::spawn_blocking(move || a.refresh_rate()).await {
+                Ok(Ok(r)) => println!("  курс: 1 ZEC = {} ₸ ({})", r.kzt_per_zec, r.source),
+                Ok(Err(e)) => eprintln!("  курс не обновлён, оставляю прежний: {e}"),
+                Err(e) => eprintln!("  обновление курса упало: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(RATE_EVERY)).await;
         }
     });
     let listener = tokio::net::TcpListener::bind(bind).await?;

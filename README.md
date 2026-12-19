@@ -8,7 +8,7 @@
 
 **ZecKassa** is a private point-of-sale for small cafés that accepts Zcash. Entry option: **I. Payments, Finance & Commerce**. Network: **Zcash testnet**.
 
-- The cashier picks menu items priced in KZT (or types a phrase such as "invoice 1500 tenge for a latte" in Russian, English or Kazakh). The app converts KZT → ZEC at a manual or CoinGecko rate.
+- The cashier picks menu items priced in KZT (or types a phrase such as "invoice 1500 tenge for a latte" in Russian, English or Kazakh). The app converts KZT → ZEC at the live CoinGecko rate, refreshed automatically every 2 minutes; every ZEC amount in the UI also shows its approximate value in tenge.
 - It shows a **ZIP-321** payment link and QR code with an encrypted memo `INV:<id>`, plus a customer-facing screen at `/c/<id>`.
 - A background job reads the shop wallet's incoming shielded transfers via **`zingo-cli`** (zingolib v9, lightwalletd `testnet.zec.rocks`, Nym mixnet), matches the memo tag, compares amounts and marks the invoice *partial* / *paid*, with a separate "waiting for block" flag until the transfer is mined.
 - Outgoing payments ("send 0.1 to Aidar") become a draft with five visible safety checks (testnet address, shielded only, per-transfer limit, sufficient balance incl. fee, amount and recipient literally present in the phrase — an optional local LLM cannot inject an address or amount). Nothing is sent without an explicit click.
@@ -31,9 +31,9 @@
 
 **Как работает.**
 1. Кассир выбирает позиции из меню с ценами в тенге или пишет фразой: «выстави счёт на 1500 тг за латте».
-2. Касса пересчитывает тенге в ZEC по курсу (вручную или с CoinGecko) и показывает QR-код со ссылкой на оплату по стандарту ZIP-321.
+2. Касса пересчитывает тенге в ZEC по курсу CoinGecko (касса обновляет его сама каждые 2 минуты) и показывает QR-код со ссылкой на оплату по стандарту ZIP-321.
 3. Покупатель сканирует QR своим кошельком (на отдельном экране покупателя `/c/<номер>`) и платит.
-4. Касса сама видит оплату и переворачивает билет: «Оплачено». Продажа попадает в историю и в итоги дня.
+4. Касса сама видит оплату и показывает «Оплачено». Продажа попадает в историю и в итоги дня.
 
 Касса умеет и платить: «скинь 0.1 Айдару за обед» → черновик с пятью проверками → отправка только после нажатия кнопки.
 
@@ -112,7 +112,7 @@
 - **Expected results:**
   1. `test result: ok. 23 passed`.
   3. Счёт «Латте ×2, Самса» на 3 800 ₸ с суммой в ZEC по курсу и QR-кодом.
-  4. Экран покупателя показывает сумму и QR, после оплаты оба экрана показывают «Оплачено», продажа появляется в «Событиях» и в итогах дня.
+  4. Экран покупателя показывает сумму и QR, после оплаты оба экрана показывают «Оплачено», продажа появляется в итогах дня и в разделе «Счета».
   5. Черновик с красными крестиками «лимит» и «хватает денег», кнопка отправки неактивна.
 
 ### Проверено в настоящем testnet (18 декабря 2026)
@@ -130,9 +130,9 @@
 
 ## 7. Project Limitations
 
-- **Incomplete features:** курс ZEC/KZT берётся вручную или кнопкой с CoinGecko, автообновления нет. Нет возвратов и отчёта для бухгалтерии. Нет входа для нескольких кассиров.
+- **Incomplete features:** курс ZEC/KZT берётся только с CoinGecko; если он недоступен, касса работает по последнему сохранённому курсу. Нет возвратов и отчёта для бухгалтерии. Нет входа для нескольких кассиров.
 - **Known issues:** блок в Zcash ≈ 75 секунд, поэтому статус «Оплачено» появляется после того, как перевод увидит lightwalletd. Касса держит один `zingo-cli` запущенным в интерактивном режиме: первый запуск (подключение через Nym и синхронизация) занимает 1–3 минуты, дальше команды отвечают за секунды. Рассчитано на zingolib v9: в других версиях формат ответов может отличаться. Локальная модель Ollama необязательна и проверялась меньше, чем правила. Счёт получает статус «Оплачено», как только кошелёк увидел перевод (в том числе из mempool); подтверждение в блоке показывается отдельной пометкой «ждём блок» — для крупных сумм кассиру лучше дождаться, пока она исчезнет.
-- **Security and privacy assumptions:** веб-касса слушает только `127.0.0.1` и не имеет входа по паролю — рассчитана на компьютер кассира. Ключи кошелька хранит `zingo-cli` в своей папке, касса их не видит. Кнопка курса обращается к CoinGecko (запрос без данных о кассе, но CoinGecko видит IP). Курс ₸→ZEC — только пересчёт цены, а не расчёт в тенге. Демо-режим (`--wallet demo`) — имитация: баланс в файле, кнопка «Оплатить (демо)» не создаёт транзакций; настоящие платежи — только с `--wallet zingo`.
+- **Security and privacy assumptions:** веб-касса слушает только `127.0.0.1` и не имеет входа по паролю — рассчитана на компьютер кассира. Ключи кошелька хранит `zingo-cli` в своей папке, касса их не видит. Раз в 2 минуты касса запрашивает курс у CoinGecko (запрос без данных о кассе, но CoinGecko видит IP). Курс ₸→ZEC — только пересчёт цены, а не расчёт в тенге. Демо-режим (`--wallet demo`) — имитация: баланс в файле, кнопка «Оплатить (демо)» не создаёт транзакций; настоящие платежи — только с `--wallet zingo`.
 
 **Что сделано до хакатона и с ИИ.** Стартовый код трека (`zecagent`) дал идею и формат вызовов `zingo-cli`. ZecKassa написана заново. При разработке помогали ИИ-ассистенты Claude и Codex: архитектура, Rust-модули, веб-касса, тесты, браузерное демо. Я проверил работу, разбираюсь в коде и могу объяснить любую часть.
 
@@ -149,7 +149,7 @@
 | Файл | Что делает |
 |---|---|
 | `src/intent.rs` | Понимает фразы: счёт или перевод, сумма (ZEC или тенге), кому, за что. Падежи: Айдару → Айдар, Айдарға → Айдар. |
-| `src/shop.rs` | Меню, курс, пересчёт ₸ → ZEC, курс с CoinGecko. |
+| `src/shop.rs` | Меню, пересчёт ₸ → ZEC, курс с CoinGecko (обновляется фоном в `server.rs`). |
 | `src/llm.rs` | Необязательная локальная модель, её ответ сверяется с фразой. |
 | `src/address.rs` | Проверка адреса: сеть, скрытый или открытый. |
 | `src/amount.rs` | Суммы в целых затошах, без чисел с плавающей точкой. |
@@ -157,4 +157,4 @@
 | `src/wallet.rs` | Кошелёк: демо или `zingo-cli` (`addresses`, `balance`, `quicksend`, `messages`). |
 | `src/agent.rs` | Логика кассы: счёт, заказ, черновик, проверки, отправка, итоги дня. |
 | `src/server.rs` | Веб-сервер axum и JSON API, фоновая сверка каждые 5 секунд. |
-| `web/` | Касса и экран покупателя: HTML, CSS (3D-билет без библиотек), обычный JS. |
+| `web/` | Касса и экран покупателя: HTML, CSS и обычный JS без библиотек. |

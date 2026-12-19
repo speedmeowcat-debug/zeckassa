@@ -6,269 +6,172 @@
 <title>ZecKassa</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/app.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f4b728'/%3E%3Cpath d='M10 10h12L10 22h12' stroke='%2308090a' stroke-width='3' fill='none' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23f4b728'/%3E%3Cpath d='M10 10h12L10 22h12' stroke='%231c1b18' stroke-width='3' fill='none' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-kassa" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M3 8h14M7 12h2"/></symbol>
-  <symbol id="i-list" viewBox="0 0 20 20"><path d="M7 5h10M7 10h10M7 15h10"/><circle cx="3.5" cy="5" r=".6"/><circle cx="3.5" cy="10" r=".6"/><circle cx="3.5" cy="15" r=".6"/></symbol>
-  <symbol id="i-out" viewBox="0 0 20 20"><path d="M6 14L14 6M8 6h6v6"/></symbol>
-  <symbol id="i-users" viewBox="0 0 20 20"><circle cx="8" cy="7" r="3"/><path d="M2.5 16c.7-2.8 2.9-4.2 5.5-4.2s4.8 1.4 5.5 4.2M13.5 4.3a3 3 0 010 5.4M15.5 12.3c1 .7 1.7 2 2 3.7"/></symbol>
-  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></symbol>
   <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2"/></symbol>
   <symbol id="i-screen" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="2"/><path d="M7 17h6M10 13.5V17"/></symbol>
   <symbol id="i-x" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></symbol>
   <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></symbol>
-  <symbol id="i-bolt" viewBox="0 0 20 20"><path d="M11 2.5L4.5 11H10l-1 6.5L15.5 9H10z"/></symbol>
-  <symbol id="i-enter" viewBox="0 0 20 20"><path d="M16 4v6a2 2 0 01-2 2H5M8 8.5L4.5 12 8 15.5"/></symbol>
-  <symbol id="i-cup" viewBox="0 0 20 20"><path d="M4 7h10v4a5 5 0 01-10 0zM14 8h1.5a2 2 0 010 4H14M7 2.5c-.6.8-.6 1.7 0 2.5M10 2.5c-.6.8-.6 1.7 0 2.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></symbol>
   <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4.5 10h11"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.5l6 2.3v4.6c0 3.9-2.6 6.8-6 8.1-3.4-1.3-6-4.2-6-8.1V4.8z"/><path d="M7.3 10l2 2 3.6-3.8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-1.8-4.3M16 3.5V7h-3.5"/></symbol>
 </svg>
 
-<div class="app">
-  <!-- ======================= боковое меню -->
-  <aside class="side">
-    <div class="side-brand">
-      <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>
-      <span class="brand-name">ZecKassa</span>
-    </div>
-
-    <button class="side-search" id="openPalette" type="button">
-      <svg class="ico"><use href="#i-search"/></svg>
-      <span>Команды</span>
-      <kbd id="kbdMod">Ctrl K</kbd>
+<header class="top">
+  <a class="brand" href="#/kassa"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</a>
+  <nav class="nav" aria-label="Разделы">
+    <a href="#/kassa" data-view="kassa">Касса</a>
+    <a href="#/invoices" data-view="invoices">Счета<span class="count" id="navOpen"></span></a>
+    <a href="#/sent" data-view="sent">Переводы</a>
+    <a href="#/settings" data-view="settings">Настройки</a>
+  </nav>
+  <div class="top-info">
+    <span class="rate" id="rate" title="Курс обновляется автоматически">1 ZEC ≈ —</span>
+    <button class="wallet" id="copyAddr" type="button" title="Скопировать адрес кассы">
+      <span class="dot" id="live"></span>
+      <span><b id="balance">—</b> ZEC</span>
+      <span class="muted" id="balanceKzt"></span>
     </button>
+  </div>
+</header>
+<div id="demoSlot"></div>
 
-    <nav class="nav" aria-label="Разделы">
-      <a href="#/kassa" data-view="kassa"><svg class="ico"><use href="#i-kassa"/></svg>Касса<kbd>1</kbd></a>
-      <a href="#/invoices" data-view="invoices"><svg class="ico"><use href="#i-list"/></svg>Счета<span class="count" id="navOpen"></span><kbd>2</kbd></a>
-      <a href="#/sent" data-view="sent"><svg class="ico"><use href="#i-out"/></svg>Переводы<kbd>3</kbd></a>
-      <a href="#/contacts" data-view="contacts"><svg class="ico"><use href="#i-users"/></svg>Контакты<kbd>4</kbd></a>
-      <a href="#/menu" data-view="menu"><svg class="ico"><use href="#i-cup"/></svg>Меню и курс<kbd>5</kbd></a>
-    </nav>
+<main class="main">
+  <!-- КАССА -->
+  <section class="view" data-view="kassa" aria-label="Касса">
+    <div class="desk">
+      <div class="col">
+        <form class="composer" id="composer" autocomplete="off">
+          <label class="sr" for="q">Что сделать</label>
+          <input id="q" type="text" maxlength="300" spellcheck="false" placeholder="Например: счёт на 0.005 за латте">
+          <button class="btn btn-dark" id="go" type="submit">Выполнить</button>
+        </form>
+        <p class="form-error" id="error" role="alert" hidden></p>
+        <div class="understood" id="understood" aria-live="polite"></div>
 
-    <div class="wallet" id="wallet">
-      <div class="wallet-top">
-        <span class="live" id="live"><i></i><span id="liveText">Подключаюсь</span></span>
-        <span class="chip-demo" id="demoChip" hidden>Демо</span>
-      </div>
-      <div class="wallet-bal"><span id="balance">—</span> <small>ZEC</small></div>
-      <button class="wallet-addr" id="copyAddr" type="button" title="Скопировать адрес кассы">
-        <span id="addrShort">—</span><svg class="ico"><use href="#i-copy"/></svg>
-      </button>
-    </div>
-  </aside>
-
-  <!-- ======================= основное -->
-  <main class="main" id="main">
-    <!-- КАССА -->
-    <section class="view" data-view="kassa" aria-labelledby="h-kassa">
-      <h1 id="h-kassa" class="sr">Касса</h1>
-
-
-      <div class="desk">
-      <div class="col-main">
-      <form class="composer" id="composer" autocomplete="off">
-        <svg class="ico composer-ico" aria-hidden="true"><use href="#i-bolt"/></svg>
-        <label class="sr" for="q">Что сделать</label>
-        <input id="q" type="text" maxlength="300" spellcheck="false" placeholder="Выстави счёт на 0.05 за латте">
-        <button class="btn btn-primary" id="go" type="submit">Выполнить <kbd>↵</kbd></button>
-      </form>
-      <p class="form-error" id="error" role="alert" hidden></p>
-      <div class="assist" id="assist">
-      <div class="understood" id="understood" aria-live="polite"></div>
-      <div class="suggest" aria-label="Примеры">
-        <button type="button" data-phrase="Выстави счёт на 1500 тг за латте">Счёт за латте <b>1 500 ₸</b></button>
-        <button type="button" data-phrase="Выстави счёт на 0.05 за бешбармак">Счёт за бешбармак <b>0.05 ZEC</b></button>
-        <button type="button" data-phrase="Скинь 0.1 Айдару за обед"><svg class="ico"><use href="#i-out"/></svg>Перевод Айдару <b>0.1 ZEC</b></button>
-      </div>
-      </div>
-
-        <!-- 3D-билет -->
-        <div class="stagebox" id="stagebox">
-          <div class="tilt" id="tilt"><div class="ticket" id="ticket" data-pane="empty">
-            <div class="face face-front">
-              <!-- пусто -->
-              <div class="pane" data-pane="empty">
-                <div class="empty">
-                  <div class="empty-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></div>
-                  <p class="empty-title">Здесь появится счёт</p>
-                  <p class="empty-sub">Напиши в строке выше, что сделать, или нажми на пример</p>
-                </div>
-              </div>
-
-              <!-- счёт -->
-              <div class="pane" data-pane="invoice">
-                <div class="t-head">
-                  <span class="t-label" id="invNo"></span>
-                  <span class="badge" id="invBadge"></span>
-                </div>
-                <div class="t-row"><p class="t-desc" id="invDesc"></p><p class="t-kzt" id="invKzt"></p></div>
-                <p class="t-sum"><span id="invAmount"></span><small>ZEC</small></p>
-                <div class="perf" aria-hidden="true"></div>
-                <div class="qr-tile"><img id="invQr" alt="QR-код для оплаты счёта" width="184" height="184"></div>
-                <p class="t-cap" id="invCap">Отсканируй кошельком Zcash</p>
-                <div class="t-actions">
-                  <button class="btn btn-icon" id="copyLink" type="button" title="Скопировать ссылку на оплату" aria-label="Скопировать ссылку на оплату"><svg class="ico"><use href="#i-copy"/></svg></button>
-                  <button class="btn btn-icon" id="customer" type="button" title="Открыть экран покупателя" aria-label="Открыть экран покупателя"><svg class="ico"><use href="#i-screen"/></svg></button>
-                  <button class="btn btn-icon btn-danger" id="cancelInv" type="button" title="Отменить счёт" aria-label="Отменить счёт"><svg class="ico"><use href="#i-x"/></svg></button>
-                  <button class="btn btn-ghost push" id="simulate" type="button" hidden>Оплатить (демо)</button>
-                </div>
-              </div>
-
-              <!-- черновик перевода -->
-              <div class="pane" data-pane="draft">
-                <div class="t-head">
-                  <span class="t-label">Перевод</span>
-                  <span class="badge badge-blue">Ждёт подтверждения</span>
-                </div>
-                <p class="t-to"><span>Кому</span> <b id="drTo"></b></p>
-                <p class="t-addr" id="drAddr"></p>
-                <p class="t-sum"><span id="drAmount"></span><small>ZEC</small></p>
-                <p class="t-cap left" id="drMemo"></p>
-                <div class="perf" aria-hidden="true"></div>
-                <ul class="checks" id="drChecks"></ul>
-                <p class="refuse" id="drBlocked" hidden>Не отправлю: есть непройденные проверки.</p>
-                <div class="t-actions">
-                  <button class="btn btn-primary grow" id="sendBtn" type="button"></button>
-                  <button class="btn btn-ghost" data-reset type="button">Отмена</button>
-                </div>
-              </div>
+        <section class="card menu" aria-label="Меню">
+          <div class="menu-grid" id="menuGrid"></div>
+          <div class="order" id="order" hidden>
+            <ul class="order-lines" id="orderLines"></ul>
+            <div class="order-foot">
+              <div class="order-total"><b id="orderKzt"></b><span id="orderZec"></span></div>
+              <button class="btn btn-ghost" id="orderClear" type="button">Очистить</button>
+              <button class="btn btn-accent" id="orderGo" type="button">Выставить счёт</button>
             </div>
-
-            <div class="face face-back">
-              <div class="done">
-                <svg class="done-ring" viewBox="0 0 80 80" aria-hidden="true">
-                  <circle cx="40" cy="40" r="34"/>
-                  <path d="M26 41l9 9 19-20"/>
-                </svg>
-                <p class="done-title" id="dnTitle">Оплачено</p>
-                <p class="t-sum center"><span id="dnAmount"></span><small>ZEC</small></p>
-                <p class="done-sub" id="dnSub"></p>
-                <p class="done-tx" id="dnTx"></p>
-                <div class="t-actions">
-                  <a class="btn btn-ghost" id="dnLink" target="_blank" rel="noopener" hidden>Обозреватель</a>
-                  <button class="btn btn-primary" data-reset type="button" id="dnNext">Новый счёт</button>
-                </div>
-              </div>
-            </div>
-            <div class="sheen" aria-hidden="true"></div>
-          </div>
-          </div>
-        </div>
-
-      </div>
-      <aside class="col-side">
-        <dl class="stats">
-          <div><dt>Получено сегодня</dt><dd><span id="stIn">0</span> <small>ZEC</small></dd><p class="dd-sub" id="stInKzt"></p></div>
-          <div><dt>Оплачено счетов</dt><dd id="stPaid">0</dd></div>
-          <div><dt>Ждут оплаты</dt><dd id="stOpen">0</dd></div>
-          <div><dt>Отправлено сегодня</dt><dd><span id="stOut">0</span> <small>ZEC</small></dd></div>
-        </dl>
-          <!-- лента -->
-        <section class="panel feed" aria-label="Меню и события">
-          <header class="panel-head">
-            <div class="ptabs" role="tablist" id="ptabs">
-              <button role="tab" data-ptab="menu" aria-selected="true">Меню</button>
-              <button role="tab" data-ptab="events" aria-selected="false">События</button>
-            </div>
-            <span class="muted small" id="rateLine"></span>
-            <span class="muted small" id="feedTime" hidden></span>
-          </header>
-          <div class="ppane" data-ppane="menu">
-            <div class="menu-grid" id="menuGrid"></div>
-            <div class="order" id="order" hidden>
-              <ul class="order-lines" id="orderLines"></ul>
-              <div class="order-foot">
-                <div class="order-total"><b id="orderKzt"></b><span id="orderZec"></span></div>
-                <button class="btn btn-ghost" id="orderClear" type="button">Очистить</button>
-                <button class="btn btn-primary" id="orderGo" type="button">Выставить счёт</button>
-              </div>
-            </div>
-          </div>
-          <div class="ppane" data-ppane="events" hidden>
-            <ol class="events" id="events"></ol>
           </div>
         </section>
-      </aside>
+        <p class="today" id="today"></p>
       </div>
-    </section>
 
-    <!-- СЧЕТА -->
-    <section class="view" data-view="invoices" aria-labelledby="h-inv" hidden>
-      <header class="view-head">
-        <div><h1 id="h-inv">Счета</h1><p class="lede">Всё, что выставила касса. Нажми на счёт, чтобы открыть его.</p></div>
-      </header>
-      <div class="tabs" role="tablist" id="invTabs">
-        <button role="tab" data-f="all" aria-selected="true">Все</button>
-        <button role="tab" data-f="open" aria-selected="false">Ждут оплаты</button>
-        <button role="tab" data-f="paid" aria-selected="false">Оплачены</button>
-        <button role="tab" data-f="cancelled" aria-selected="false">Отменены</button>
+      <div class="col">
+        <section class="card ticket" id="ticket" data-pane="empty" aria-live="polite">
+          <!-- пусто -->
+          <div class="pane" data-pane="empty">
+            <p class="empty">Выбери позиции из меню или напиши, что сделать. Счёт с QR появится здесь.</p>
+          </div>
+
+          <!-- счёт -->
+          <div class="pane" data-pane="invoice">
+            <div class="t-head"><span class="muted" id="invNo"></span><span class="badge" id="invBadge"></span></div>
+            <p class="t-desc" id="invDesc"></p>
+            <p class="t-main" id="invMain"></p>
+            <p class="t-sub" id="invSub"></p>
+            <div class="qr"><img id="invQr" alt="QR-код для оплаты счёта" width="200" height="200"></div>
+            <p class="t-cap" id="invCap"></p>
+            <div class="t-actions">
+              <button class="btn btn-icon" id="copyLink" type="button" title="Скопировать ссылку на оплату" aria-label="Скопировать ссылку на оплату"><svg class="ico"><use href="#i-copy"/></svg></button>
+              <button class="btn btn-icon" id="customer" type="button" title="Экран покупателя" aria-label="Экран покупателя"><svg class="ico"><use href="#i-screen"/></svg></button>
+              <button class="btn btn-icon" id="cancelInv" type="button" title="Отменить счёт" aria-label="Отменить счёт"><svg class="ico"><use href="#i-x"/></svg></button>
+              <button class="btn btn-ghost push" id="simulate" type="button" hidden>Оплатить (демо)</button>
+            </div>
+          </div>
+
+          <!-- черновик перевода -->
+          <div class="pane" data-pane="draft">
+            <div class="t-head"><span class="muted">Перевод</span><span class="badge wait">Ждёт подтверждения</span></div>
+            <p class="t-desc">Кому: <b id="drTo"></b> <span class="muted" id="drAddr"></span></p>
+            <p class="t-main"><span id="drAmount"></span> <small>ZEC</small></p>
+            <p class="t-sub" id="drSub"></p>
+            <ul class="checks" id="drChecks"></ul>
+            <p class="refuse" id="drBlocked" hidden>Не отправлю: есть непройденные проверки</p>
+            <div class="t-actions">
+              <button class="btn btn-accent grow" id="sendBtn" type="button"></button>
+              <button class="btn btn-ghost" data-reset type="button">Отмена</button>
+            </div>
+          </div>
+
+          <!-- готово -->
+          <div class="pane" data-pane="done">
+            <div class="done">
+              <span class="done-ico"><svg class="ico"><use href="#i-check"/></svg></span>
+              <p class="done-title" id="dnTitle"></p>
+              <p class="t-main center" id="dnMain"></p>
+              <p class="t-sub center" id="dnSub"></p>
+              <p class="t-cap" id="dnTx"></p>
+              <div class="t-actions center">
+                <a class="btn btn-ghost" id="dnLink" target="_blank" rel="noopener" hidden>Обозреватель</a>
+                <button class="btn btn-dark" data-reset type="button" id="dnNext"></button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="table" id="invTable"></div>
-    </section>
-
-    <!-- ПЕРЕВОДЫ -->
-    <section class="view" data-view="sent" aria-labelledby="h-sent" hidden>
-      <header class="view-head">
-        <div><h1 id="h-sent">Переводы</h1><p class="lede">Отправленные скрытые переводы.</p></div>
-      </header>
-      <div class="table" id="sentTable"></div>
-    </section>
-
-    <!-- КОНТАКТЫ -->
-    <section class="view" data-view="contacts" aria-labelledby="h-con" hidden>
-      <header class="view-head">
-        <div><h1 id="h-con">Контакты</h1><p class="lede">Имена, которые касса узнаёт во фразах, даже в другом падеже: Айдару, Айдарға.</p></div>
-      </header>
-      <form class="contact-form panel" id="contactForm" autocomplete="off">
-        <label><span>Имя</span><input id="cName" maxlength="40" required placeholder="Ержан"></label>
-        <label class="grow"><span>Адрес testnet</span><input id="cAddr" required spellcheck="false" placeholder="utest1…"></label>
-        <button class="btn btn-primary" type="submit">Добавить</button>
-        <p class="form-error" id="contactError" role="alert" hidden></p>
-      </form>
-      <div class="table" id="conTable"></div>
-    </section>
-
-    <!-- МЕНЮ И КУРС -->
-    <section class="view" data-view="menu" aria-labelledby="h-menu" hidden>
-      <header class="view-head">
-        <div><h1 id="h-menu">Меню и курс</h1><p class="lede">Цены в тенге. Касса пересчитывает их в ZEC по курсу и выставляет счёт в ZEC.</p></div>
-      </header>
-      <form class="contact-form panel" id="rateForm" autocomplete="off">
-        <label><span>Курс: сколько тенге за 1 ZEC</span><input id="rateIn" inputmode="numeric" required placeholder="300000"></label>
-        <button class="btn btn-primary" type="submit">Сохранить курс</button>
-        <button class="btn btn-ghost" id="rateLive" type="button">Взять курс с CoinGecko</button>
-        <p class="muted small rate-note" id="rateNote"></p>
-        <p class="form-error" id="rateError" role="alert" hidden></p>
-      </form>
-      <form class="contact-form panel" id="productForm" autocomplete="off">
-        <label class="grow"><span>Название</span><input id="pName" maxlength="40" required placeholder="Флэт уайт"></label>
-        <label><span>Цена, ₸</span><input id="pKzt" inputmode="numeric" required placeholder="1600"></label>
-        <button class="btn btn-primary" type="submit">Добавить в меню</button>
-        <p class="form-error" id="productError" role="alert" hidden></p>
-      </form>
-      <div class="table" id="menuTable"></div>
-    </section>
-  </main>
-</div>
-
-<!-- палитра команд -->
-<div class="palette-wrap" id="palette" hidden>
-  <div class="palette" role="dialog" aria-modal="true" aria-label="Команды">
-    <div class="palette-input">
-      <svg class="ico"><use href="#i-search"/></svg>
-      <input id="pq" type="text" placeholder="Фраза для кассы или раздел…" spellcheck="false" autocomplete="off" aria-controls="plist">
-      <kbd>Esc</kbd>
     </div>
-    <ul class="palette-list" id="plist" role="listbox"></ul>
-  </div>
-</div>
+  </section>
+
+  <!-- СЧЕТА -->
+  <section class="view" data-view="invoices" aria-labelledby="h-inv" hidden>
+    <h1 id="h-inv">Счета</h1>
+    <div class="tabs" role="tablist" id="invTabs">
+      <button role="tab" data-f="all" aria-selected="true">Все</button>
+      <button role="tab" data-f="open" aria-selected="false">Ждут оплаты</button>
+      <button role="tab" data-f="paid" aria-selected="false">Оплачены</button>
+      <button role="tab" data-f="cancelled" aria-selected="false">Отменены</button>
+    </div>
+    <div class="card table" id="invTable"></div>
+  </section>
+
+  <!-- ПЕРЕВОДЫ -->
+  <section class="view" data-view="sent" aria-labelledby="h-sent" hidden>
+    <h1 id="h-sent">Переводы</h1>
+    <div class="card table" id="sentTable"></div>
+  </section>
+
+  <!-- НАСТРОЙКИ -->
+  <section class="view" data-view="settings" aria-labelledby="h-set" hidden>
+    <h1 id="h-set">Настройки</h1>
+
+    <h2>Курс</h2>
+    <div class="card row-card">
+      <p id="rateNote" class="grow"></p>
+      <button class="btn btn-ghost" id="rateLive" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Обновить</button>
+    </div>
+    <p class="form-error" id="rateError" role="alert" hidden></p>
+
+    <h2>Меню</h2>
+    <form class="card form" id="productForm" autocomplete="off">
+      <label class="grow"><span>Название</span><input id="pName" maxlength="40" required placeholder="Флэт уайт"></label>
+      <label><span>Цена, ₸</span><input id="pKzt" inputmode="numeric" required placeholder="1600"></label>
+      <button class="btn btn-dark" type="submit">Добавить</button>
+      <p class="form-error" id="productError" role="alert" hidden></p>
+    </form>
+    <div class="card table" id="menuTable"></div>
+
+    <h2>Контакты для переводов</h2>
+    <form class="card form" id="contactForm" autocomplete="off">
+      <label><span>Имя</span><input id="cName" maxlength="40" required placeholder="Ержан"></label>
+      <label class="grow"><span>Адрес testnet</span><input id="cAddr" required spellcheck="false" placeholder="utest1…"></label>
+      <button class="btn btn-dark" type="submit">Добавить</button>
+      <p class="form-error" id="contactError" role="alert" hidden></p>
+    </form>
+    <div class="card table" id="conTable"></div>
+  </section>
+</main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

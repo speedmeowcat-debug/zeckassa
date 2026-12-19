@@ -439,6 +439,8 @@ function qrSvg(text) {
 // ------------------------------------------------------------------ маршруты (server.rs)
 
 async function route(method, path, body) {
+  // Перед показом меню и выставлением счёта в тенге курс должен быть свежим.
+  if (path === "/api/menu" || path === "/api/checkout" || path === "/api/ask" || path === "/api/understand") await rateIfStale();
   let m;
   const get = method === "GET", post = method === "POST";
   if (get && path === "/api/status") return withState((st) => ({
@@ -560,6 +562,25 @@ async function handle(method, url, rawBody) {
   }
 }
 
+// Курс обновляется сам: при открытии кассы и затем не реже раза в 2 минуты.
+// Если CoinGecko недоступен, остаётся последний сохранённый курс.
+const RATE_EVERY = 120;
+let rateJob = null;
+function autoRate() {
+  if (rateJob) return rateJob;
+  rateJob = fetchRate()
+    .then((v) => withState((st) => setRate(st, v, "CoinGecko")))
+    .catch(() => null)
+    .finally(() => { rateJob = null; });
+  return rateJob;
+}
+async function rateIfStale() {
+  let st;
+  try { st = JSON.parse(localStorage.getItem(STATE_KEY) || "null"); } catch (_) { st = null; }
+  const updated = st && st.rate && st.rate.source === "CoinGecko" ? st.rate.updated : 0;
+  if (now() - updated > RATE_EVERY) await autoRate();
+}
+
 // fetch("/api/...") → ответ демо-кассы; остальные запросы (CoinGecko) идут в сеть как обычно.
 const realFetch = window.fetch.bind(window);
 window.fetch = (input, opts = {}) => {
@@ -588,22 +609,20 @@ Object.defineProperty(HTMLImageElement.prototype, "src", {
   },
 });
 
-// Плашка «это демо» на экране кассы: в боковой панели над кошельком, чтобы не закрывать счёт.
+// Плашка «это демо»: тонкая строка под шапкой кассы.
 function banner() {
   if (location.pathname !== "/" && location.pathname !== "/index.html") return;
   const css = document.createElement("style");
   css.textContent =
-    ".demo-note{margin:0 0 12px;padding:12px;border-radius:14px;background:#1a1405;border:1px solid #f4b72855;" +
-    "color:#f4d38a;font:500 12px/1.4 Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:8px}" +
-    ".demo-note button{align-self:flex-start;background:none;border:1px solid #f4b72866;color:inherit;border-radius:999px;" +
-    "padding:3px 10px;cursor:pointer;font:inherit;white-space:nowrap}" +
-    "@media (max-width:760px){.demo-note{order:4;width:100%;margin:8px 0 0;flex-direction:row;align-items:center;justify-content:space-between}}";
+    ".demo-note{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:8px 16px;" +
+    "background:#fdf3dc;border-bottom:1px solid rgba(28,27,24,.09);color:#8a5d00;font:400 14px/1.4 Inter,system-ui,sans-serif;text-align:center}" +
+    ".demo-note button{background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:500;text-decoration:underline;cursor:pointer;white-space:nowrap}";
   document.head.append(css);
   const bar = document.createElement("div");
   bar.className = "demo-note";
   bar.setAttribute("role", "note");
   const text = document.createElement("span");
-  text.textContent = "Демо в браузере: деньги не переводятся, транзакции ненастоящие. Настоящий Zcash testnet работает в локальной версии.";
+  text.textContent = "Демо в браузере: деньги не переводятся";
   const reset = document.createElement("button");
   reset.type = "button";
   reset.textContent = "Сбросить демо";
@@ -613,10 +632,11 @@ function banner() {
     location.reload();
   });
   bar.append(text, reset);
-  const wallet = document.querySelector(".side .wallet");
-  if (wallet) wallet.before(bar);
-  else document.body.append(bar);
+  const slot = document.getElementById("demoSlot");
+  if (slot) slot.replaceWith(bar);
+  else document.body.prepend(bar);
 }
+setInterval(autoRate, RATE_EVERY * 1000);
 if (document.body) banner();
 else document.addEventListener("DOMContentLoaded", banner);
 })();
