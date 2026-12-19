@@ -1,0 +1,223 @@
+//! Веб-сервер (axum): отдаёт страницу кассы и JSON API.
+//!
+//! GET  /                         страница
+//! GET  /api/status               кошелёк, сеть, баланс, лимит
+//! POST /api/understand {text}    что понято из фразы (без последствий) — для подсказки при вводе
+//! POST /api/ask {text}           фраза → счёт или черновик перевода
+//! POST /api/invoices {amount, description}
+//! GET  /api/invoices             последние счета
+//! GET  /api/invoices/{id}        один счёт (касса опрашивает его каждые 2 секунды)
+//! GET  /api/invoices/{id}/qr.svg QR-код ссылки на оплату
+//! POST /api/invoices/{id}/cancel  отменить неоплаченный счёт
+//! GET  /api/activity             лента событий и цифры за сегодня
+//! GET  /c/{id}                   экран покупателя для второго монитора
+//! POST /api/invoices/{id}/simulate  демо: «клиент оплатил»
+//! POST /api/drafts/{id}/send     подтвердить и отправить перевод
+//! GET  /api/sent                 отправленные переводы
+//! GET/POST /api/contacts         контакты
+//! GET/POST /api/menu             меню в тенге; POST /api/menu/{id}/delete
+//! POST /api/rate {kzt_per_zec}   курс вручную; POST /api/rate/refresh — с CoinGecko
+//! POST /api/checkout {items}     заказ из меню → счёт в тенге
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::agent::Agent;
+use crate::amount::parse_zec;
+
+pub struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        let msg = e.to_string();
+        let code = if msg.starts_with("нет счёта") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
+        ApiError(code, msg)
+    }
+}
+
+type Ap = State<Arc<Agent>>;
+
+/// Работа с кошельком блокирующая (zingo-cli — отдельная программа): уводим её с async-потоков.
+async fn blocking<T, F>(agent: &Arc<Agent>, f: F) -> Result<Json<Value>, ApiError>
+where
+    T: serde::Serialize + Send + 'static,
+    F: FnOnce(&Agent) -> anyhow::Result<T> + Send + 'static,
+{
+    let a = agent.clone();
+    let v = tokio::task::spawn_blocking(move || f(&a))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(serde_json::to_value(v).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?))
+}
+
+#[derive(Deserialize)]
+struct TextReq {
+    text: String,
+}
+#[derive(Deserialize)]
+struct NewInvoice {
+    amount: String,
+    #[serde(default)]
+    description: String,
+}
+#[derive(Deserialize)]
+struct NewProduct {
+    name: String,
+    kzt: u64,
+}
+#[derive(Deserialize)]
+struct SetRate {
+    kzt_per_zec: u64,
+}
+#[derive(Deserialize)]
+struct OrderItem {
+    id: String,
+    qty: u32,
+}
+#[derive(Deserialize)]
+struct Order {
+    items: Vec<OrderItem>,
+}
+#[derive(Deserialize)]
+struct NewContact {
+    name: String,
+    address: String,
+}
+
+const INDEX: &str = include_str!("../web/index.html");
+const CSS: &str = include_str!("../web/app.css");
+const JS: &str = include_str!("../web/app.js");
+/// Экран покупателя: второй монитор или планшет, повёрнутый к клиенту.
+const CUSTOMER: &str = include_str!("../web/customer.html");
+
+pub fn router(agent: Arc<Agent>) -> Router {
+    Router::new()
+        .route("/", get(|| async { Html(INDEX) }))
+        .route("/app.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], CSS) }))
+        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], JS) }))
+        .route("/api/status", get(|State(a): Ap| async move { blocking(&a, |a| a.status()).await }))
+        .route(
+            "/api/understand",
+            post(|State(a): Ap, Json(r): Json<TextReq>| async move {
+                blocking(&a, move |a| {
+                    let (i, _) = a.understand(&r.text, false)?;
+                    Ok(i)
+                })
+                .await
+            }),
+        )
+        .route("/api/ask", post(|State(a): Ap, Json(r): Json<TextReq>| async move { blocking(&a, move |a| a.ask(&r.text)).await }))
+        .route(
+            "/api/invoices",
+            get(|State(a): Ap| async move { blocking(&a, |a| a.invoices()).await }).post(
+                |State(a): Ap, Json(r): Json<NewInvoice>| async move {
+                    blocking(&a, move |a| a.create_invoice(parse_zec(&r.amount)?, &r.description)).await
+                },
+            ),
+        )
+        .route("/api/invoices/{id}", get(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.invoice(&id)).await }))
+        .route("/api/invoices/{id}/qr.svg", get(qr))
+        .route("/api/invoices/{id}/cancel", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.cancel_invoice(&id)).await }))
+        .route("/api/activity", get(|State(a): Ap| async move { blocking(&a, |a| a.activity()).await }))
+        .route("/c/{id}", get(|| async { Html(CUSTOMER) }))
+        .route(
+            "/api/invoices/{id}/simulate",
+            post(|State(a): Ap, Path(id): Path<String>| async move {
+                if a.wallet_kind() != "demo" {
+                    return Err(ApiError(StatusCode::FORBIDDEN, "имитация оплаты есть только в демо-режиме".into()));
+                }
+                blocking(&a, move |a| a.simulate_pay(&id)).await
+            }),
+        )
+        .route("/api/drafts/{id}/send", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.send_draft(&id)).await }))
+        .route("/api/sent", get(|State(a): Ap| async move { blocking(&a, |a| a.sent()).await }))
+        .route(
+            "/api/contacts",
+            get(|State(a): Ap| async move {
+                blocking(&a, |a| {
+                    Ok(a.contacts()?
+                        .into_iter()
+                        .map(|(name, addr)| json!({ "name": name, "short": crate::address::short(&addr), "address": addr }))
+                        .collect::<Vec<_>>())
+                })
+                .await
+            })
+            .post(|State(a): Ap, Json(r): Json<NewContact>| async move {
+                blocking(&a, move |a| {
+                    a.add_contact(&r.name, &r.address)?;
+                    Ok(json!({ "ok": true }))
+                })
+                .await
+            }),
+        )
+        .route(
+            "/api/menu",
+            get(|State(a): Ap| async move { blocking(&a, |a| a.menu()).await })
+                .post(|State(a): Ap, Json(r): Json<NewProduct>| async move { blocking(&a, move |a| a.add_product(&r.name, r.kzt)).await }),
+        )
+        .route("/api/menu/{id}/delete", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.remove_product(&id)).await }))
+        .route("/api/rate", post(|State(a): Ap, Json(r): Json<SetRate>| async move { blocking(&a, move |a| a.set_rate(r.kzt_per_zec, "вручную")).await }))
+        .route("/api/rate/refresh", post(|State(a): Ap| async move { blocking(&a, |a| a.refresh_rate()).await }))
+        .route(
+            "/api/checkout",
+            post(|State(a): Ap, Json(r): Json<Order>| async move {
+                blocking(&a, move |a| a.checkout(&r.items.into_iter().map(|i| (i.id, i.qty)).collect::<Vec<_>>())).await
+            }),
+        )
+        .with_state(agent)
+}
+
+async fn qr(State(a): Ap, Path(id): Path<String>) -> Result<Response, ApiError> {
+    let a2 = a.clone();
+    let inv = tokio::task::spawn_blocking(move || a2.invoice(&id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let code = qrcode::QrCode::with_error_correction_level(inv.uri.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(320, 320)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#08090a"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=3600")], svg).into_response())
+}
+
+/// Запуск: фоновая сверка счетов каждые `interval` секунд + HTTP-сервер.
+pub async fn run(agent: Arc<Agent>, bind: &str, interval: u64) -> anyhow::Result<()> {
+    let watcher = agent.clone();
+    tokio::spawn(async move {
+        loop {
+            let a = watcher.clone();
+            match tokio::task::spawn_blocking(move || a.poll()).await {
+                Ok(Ok(newly)) => {
+                    for id in newly {
+                        println!("  оплачен счёт {id}");
+                    }
+                }
+                Ok(Err(e)) => eprintln!("  сверка не удалась: {e}"),
+                Err(e) => eprintln!("  сверка упала: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    println!("Касса открыта: http://{bind}");
+    axum::serve(listener, router(agent)).await?;
+    Ok(())
+}

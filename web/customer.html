@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оплата — ZecKassa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Экран покупателя: второй монитор или планшет, повёрнутый к клиенту. Только сумма, QR и результат. */
+  :root { --bg: #08090a; --line: rgba(255,255,255,.1); --text: #f1f2f4; --text-2: #9b9fa8; --text-3: #62666f; --gold: #f4b728; --green: #4cc38a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(60% 50% at 50% 0%, rgba(244,183,40,.08), transparent 70%), var(--bg);
+    color: var(--text); font: 400 16px/1.5 "Inter", "Segoe UI", system-ui, sans-serif;
+    font-feature-settings: "cv11", "ss01", "tnum"; -webkit-font-smoothing: antialiased;
+    display: grid; place-items: center; padding: 24px;
+  }
+  .wrap { width: min(440px, 100%); text-align: center; perspective: 1200px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text-2); font-weight: 500; }
+  .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--gold); display: grid; place-items: center; }
+  .mark svg { width: 14px; height: 14px; fill: none; stroke: var(--bg); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+  .card { position: relative; margin-top: 28px; height: 560px; transform-style: preserve-3d; transition: transform 1s cubic-bezier(.22,.8,.2,1); }
+  .card.flipped { transform: rotateY(180deg); }
+  .side { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; }
+  .back { transform: rotateY(180deg); justify-content: center; }
+  .desc { margin: 0; color: var(--text-2); font-size: 18px; }
+  .desc::first-letter { text-transform: uppercase; }
+  .kzt { margin: -6px 0 0; color: #f4b728; font-size: 22px; font-weight: 600; }
+  .kzt:empty { display: none; }
+  .sum { margin: 4px 0 28px; font-size: 64px; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+  .sum small { font-size: 20px; color: var(--text-3); font-weight: 500; letter-spacing: 0; margin-left: 10px; }
+  .qr { padding: 16px; background: #fff; border-radius: 20px; line-height: 0; box-shadow: 0 30px 80px -30px rgba(244,183,40,.35); }
+  .qr img { width: 280px; height: 280px; }
+  .hint { margin: 24px 0 0; font-size: 18px; font-weight: 500; }
+  .note { margin: 6px 0 0; color: var(--text-3); font-size: 14px; max-width: 34ch; }
+  .wait { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; color: var(--gold); font-size: 14px; font-weight: 500; }
+  .wait i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink 1.6s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .ring { width: 140px; height: 140px; }
+  .ring circle { fill: rgba(76,195,138,.08); stroke: var(--green); stroke-width: 2.5; stroke-dasharray: 214; stroke-dashoffset: 214; }
+  .ring path { fill: none; stroke: var(--green); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 50; stroke-dashoffset: 50; }
+  .flipped .ring circle { transition: stroke-dashoffset .9s ease .5s; stroke-dashoffset: 0; }
+  .flipped .ring path { transition: stroke-dashoffset .5s ease 1.2s; stroke-dashoffset: 0; }
+  .thanks { margin: 24px 0 4px; font-size: 32px; font-weight: 600; letter-spacing: -.02em; }
+  .gone { color: var(--text-2); font-size: 20px; margin-top: 120px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition-duration: .01s !important; transition-delay: 0s !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</span>
+  <div class="card" id="card">
+    <div class="side front" id="front">
+      <p class="desc" id="desc"></p>
+      <p class="sum"><span id="sum"></span><small>ZEC</small></p>
+      <p class="kzt" id="kzt"></p>
+      <div class="qr"><img id="qr" alt="QR-код для оплаты" width="280" height="280"></div>
+      <p class="hint">Отсканируйте кошельком Zcash</p>
+      <p class="note">Платёж скрытый: сумму и назначение видите только вы и касса.</p>
+      <span class="wait" id="wait"><i></i><span id="waitText">Ждём оплату</span></span>
+    </div>
+    <div class="side back" aria-live="polite">
+      <svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34"/><path d="M26 41l9 9 19-20"/></svg>
+      <p class="thanks">Спасибо, оплачено</p>
+      <p class="desc" id="paidDesc"></p>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const id = decodeURIComponent(location.pathname.split("/").pop());
+const $ = (s) => document.querySelector(s);
+let timer;
+async function tick() {
+  let inv;
+  try {
+    const r = await fetch("/api/invoices/" + encodeURIComponent(id));
+    inv = await r.json();
+    if (!r.ok) throw new Error(inv.error);
+  } catch (e) {
+    $("#front").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: "Счёт не найден" }));
+    clearInterval(timer);
+    return;
+  }
+  $("#desc").textContent = inv.description;
+  $("#paidDesc").textContent = inv.description + ", " + inv.amount + " ZEC";
+  $("#sum").textContent = inv.amount;
+  $("#kzt").textContent = inv.kzt ? Math.round(inv.kzt).toLocaleString("ru-RU") + " ₸" : "";
+  if (!$("#qr").src) $("#qr").src = "/api/invoices/" + encodeURIComponent(id) + "/qr.svg";
+  if (inv.status === "partial") $("#waitText").textContent = "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC";
+  if (inv.status === "cancelled") {
+    $("#front").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: "Счёт отменён" }));
+    clearInterval(timer);
+  }
+  if (inv.status === "paid") { $("#card").classList.add("flipped"); clearInterval(timer); }
+}
+tick();
+timer = setInterval(tick, 2000);
+</script>
+</body>
+</html>
