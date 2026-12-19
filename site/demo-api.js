@@ -593,10 +593,10 @@ function banner() {
   if (location.pathname !== "/" && location.pathname !== "/index.html") return;
   const css = document.createElement("style");
   css.textContent =
-    ".demo-note{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#1a1405;border:1px solid #f4b72855;" +
+    ".demo-note{margin:0 0 12px;padding:12px;border-radius:14px;background:#1a1405;border:1px solid #f4b72855;" +
     "color:#f4d38a;font:500 12px/1.4 Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:8px}" +
     ".demo-note button{align-self:flex-start;background:none;border:1px solid #f4b72866;color:inherit;border-radius:999px;" +
-    "padding:3px 10px;cursor:pointer;font:inherit}" +
+    "padding:3px 10px;cursor:pointer;font:inherit;white-space:nowrap}" +
     "@media (max-width:760px){.demo-note{order:4;width:100%;margin:8px 0 0;flex-direction:row;align-items:center;justify-content:space-between}}";
   document.head.append(css);
   const bar = document.createElement("div");

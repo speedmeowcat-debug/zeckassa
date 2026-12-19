@@ -13,14 +13,14 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    background: radial-gradient(60% 50% at 50% 0%, rgba(244,183,40,.08), transparent 70%), var(--bg);
+    background: var(--bg);
     color: var(--text); font: 400 16px/1.5 "Inter", "Segoe UI", system-ui, sans-serif;
     font-feature-settings: "cv11", "ss01", "tnum"; -webkit-font-smoothing: antialiased;
     display: grid; place-items: center; padding: 24px;
   }
   .wrap { width: min(440px, 100%); text-align: center; perspective: 1200px; }
   .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text-2); font-weight: 500; }
-  .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--gold); display: grid; place-items: center; }
+  .mark { width: 22px; height: 22px; border-radius: 7px; background: var(--gold); display: grid; place-items: center; }
   .mark svg { width: 14px; height: 14px; fill: none; stroke: var(--bg); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
   .card { position: relative; margin-top: 28px; height: 560px; transform-style: preserve-3d; transition: transform 1s cubic-bezier(.22,.8,.2,1); }
   .card.flipped { transform: rotateY(180deg); }
@@ -32,7 +32,7 @@
   .kzt:empty { display: none; }
   .sum { margin: 4px 0 28px; font-size: 64px; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
   .sum small { font-size: 20px; color: var(--text-3); font-weight: 500; letter-spacing: 0; margin-left: 10px; }
-  .qr { padding: 16px; background: #fff; border-radius: 20px; line-height: 0; box-shadow: 0 30px 80px -30px rgba(244,183,40,.35); }
+  .qr { padding: 16px; background: #fff; border-radius: 24px; line-height: 0; box-shadow: 0 24px 48px -24px rgba(0,0,0,.7); }
   .qr img { width: 280px; height: 280px; }
   .hint { margin: 24px 0 0; font-size: 18px; font-weight: 500; }
   .note { margin: 6px 0 0; color: var(--text-3); font-size: 14px; max-width: 34ch; }
@@ -46,10 +46,21 @@
   .flipped .ring path { transition: stroke-dashoffset .5s ease 1.2s; stroke-dashoffset: 0; }
   .thanks { margin: 24px 0 4px; font-size: 32px; font-weight: 600; letter-spacing: -.02em; }
   .gone { color: var(--text-2); font-size: 20px; margin-top: 120px; }
+  .back-btn {
+    position: fixed; top: 20px; left: 20px; display: inline-flex; align-items: center; gap: 8px;
+    height: 40px; padding: 0 16px 0 12px; border-radius: 999px; cursor: pointer; text-decoration: none;
+    border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text-2);
+    font-size: 15px; font-weight: 500; line-height: 1; transition: background .15s, color .15s;
+  }
+  .back-btn:hover { background: rgba(255,255,255,.07); color: var(--text); }
+  .back-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .back-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  @media (max-width: 520px) { body { padding-top: 76px; } }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition-duration: .01s !important; transition-delay: 0s !important; } }
 </style>
 </head>
 <body>
+<a class="back-btn" id="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>К кассе</a>
 <div class="wrap">
   <span class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</span>
   <div class="card" id="card">
@@ -73,6 +84,10 @@
 "use strict";
 const id = decodeURIComponent(location.pathname.split("/").pop());
 const $ = (s) => document.querySelector(s);
+// Экран открыт кнопкой из кассы — закрываем окно; открыт напрямую — переходим на кассу.
+$("#back").addEventListener("click", (e) => {
+  if (window.opener && !window.opener.closed) { e.preventDefault(); window.close(); }
+});
 let timer;
 async function tick() {
   let inv;
