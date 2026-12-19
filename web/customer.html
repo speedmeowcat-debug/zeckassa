@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <style>
   /* Экран покупателя: планшет или второй монитор, повёрнутый к клиенту. Сумма, QR и результат. */
-  :root { --bg: #f6f5f2; --card: #fff; --line: rgba(28,27,24,.09); --line-2: rgba(28,27,24,.16); --text: #1c1b18; --text-2: #5f5d57; --text-3: #8d8a83; --accent: #f4b728; --accent-ink: #8a5d00; --green: #1f8a57; --green-bg: #e6f4ec; }
+  :root { --ease: cubic-bezier(.22,.8,.2,1); --spring: cubic-bezier(.34,1.4,.64,1); --bg: #f6f5f2; --card: #fff; --line: rgba(28,27,24,.09); --line-2: rgba(28,27,24,.16); --text: #1c1b18; --text-2: #5f5d57; --text-3: #8d8a83; --accent: #f4b728; --accent-ink: #8a5d00; --green: #1f8a57; --green-bg: #e6f4ec; }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; }
   body {
@@ -19,7 +19,7 @@
     display: grid; place-items: center; min-height: 100vh; padding: 24px;
   }
   .wrap { width: min(440px, 100%); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 32px 28px; text-align: center; }
+  .card { overflow: hidden; animation: rise .5s var(--ease) both; background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 32px 28px; text-align: center; }
   .desc { margin: 0; color: var(--text-2); font-size: 18px; }
   .desc::first-letter { text-transform: uppercase; }
   .sum { margin: 8px 0 0; font-size: 56px; font-weight: 600; letter-spacing: -.03em; line-height: 1.05; overflow-wrap: anywhere; }
@@ -27,17 +27,29 @@
   .sub { margin: 6px 0 0; color: var(--text-2); font-size: 18px; }
   .sub:empty { display: none; }
   .qr { display: inline-block; margin-top: 24px; padding: 14px; border-radius: 22px; border: 1px solid var(--line); line-height: 0; }
-  .qr img { width: 260px; height: 260px; }
+  .qr img { width: 260px; height: 260px; opacity: 0; transform: scale(.94); transition: opacity .45s var(--ease), transform .55s var(--ease); }
+  .qr img.ready { opacity: 1; transform: none; }
   .hint { margin: 20px 0 0; font-size: 17px; font-weight: 500; }
   .note { margin: 4px auto 0; color: var(--text-3); font-size: 14px; max-width: 34ch; }
   .wait { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 6px 12px; border-radius: 999px; background: #fdf3dc; color: var(--accent-ink); font-size: 14px; font-weight: 500; }
   .wait i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .done { display: none; }
   .paid .front { display: none; }
-  .paid .done { display: block; animation: appear .3s cubic-bezier(.22,.8,.2,1); }
-  @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+  .paid .done { display: block; }
+  .paid .done > * { animation: rise .5s var(--ease) both; }
+  .paid .done > :nth-child(2) { animation-delay: .15s; }
+  .paid .done > :nth-child(3) { animation-delay: .22s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .ok { width: 88px; height: 88px; margin: 16px auto 0; border-radius: 50%; background: var(--green-bg); display: grid; place-items: center; }
-  .ok svg { width: 44px; height: 44px; fill: none; stroke: var(--green); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .ok svg { width: 44px; height: 44px; fill: none; stroke: var(--green); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; }
+  .ok { position: relative; }
+  .ok::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--green); opacity: 0; }
+  .paid .ok { animation: popIn .6s var(--spring) both; }
+  .paid .ok svg { animation: draw .5s .3s var(--ease) forwards; }
+  .paid .ok::after { animation: ring 1s .35s var(--ease); }
+  @keyframes popIn { from { opacity: 0; transform: scale(.4); } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes ring { from { opacity: .5; transform: scale(1); } to { opacity: 0; transform: scale(1.8); } }
   .thanks { margin: 20px 0 4px; font-size: 30px; font-weight: 600; letter-spacing: -.01em; }
   .gone { margin: 40px 0; color: var(--text-2); font-size: 20px; }
   .back-btn {
@@ -50,7 +62,7 @@
   .back-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .back-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   @media (max-width: 520px) { body { padding: 76px 16px 16px; place-items: start center; } .sum { font-size: 44px; } .qr img { width: 220px; height: 220px; } }
-  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } .ok svg { stroke-dashoffset: 0; } }
 </style>
 </head>
 <body>
@@ -87,8 +99,17 @@ fetch("/api/menu").then((r) => r.json()).then((m) => { rate = (m.rate && m.rate.
 const approx = (zec) => (rate ? "≈ " + fmtKzt(Number(zec) * rate) : "");
 
 let timer, qrSet = false;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+$("#qr").addEventListener("load", (e) => e.currentTarget.classList.add("ready"));
+/** Меняет содержимое карточки и плавно подгоняет её высоту. */
+function morph(change) {
+  const card = $("#card"), h0 = card.offsetHeight;
+  change();
+  const h1 = card.offsetHeight;
+  if (!reduced && h0 && Math.abs(h1 - h0) > 2) card.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 450, easing: "cubic-bezier(.22,.8,.2,1)" });
+}
 function gone(text) {
-  $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text }));
+  morph(() => $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text })));
   clearInterval(timer);
 }
 async function tick() {
@@ -107,7 +128,7 @@ async function tick() {
   if (!qrSet) qrSet = true, $("#qr").src = "/api/invoices/" + encodeURIComponent(id) + "/qr.svg";
   if (inv.status === "partial") $("#waitText").textContent = "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC";
   if (inv.status === "cancelled") return gone("Счёт отменён");
-  if (inv.status === "paid") { $("#card").classList.add("paid"); clearInterval(timer); }
+  if (inv.status === "paid") { morph(() => $("#card").classList.add("paid")); clearInterval(timer); }
 }
 tick();
 timer = setInterval(tick, 2000);

@@ -39,6 +39,79 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
 const STATUS = { open: "Ждёт оплаты", partial: "Оплачен частично", paid: "Оплачен", cancelled: "Отменён" };
 
+// ================================================================ движение
+// Анимируем только transform и opacity, высоту — коротко и только у небольших блоков.
+// При «уменьшить движение» в системе всё меняется сразу.
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE = "cubic-bezier(.22, .8, .2, 1)";
+
+/** Плавно ведёт число в элементе от прежнего значения к новому. */
+function tween(el, to, fmt, ms = 480) {
+  const prev = el.dataset.v;
+  const from = prev === undefined || prev === "" ? NaN : Number(prev);
+  el.dataset.v = to;
+  cancelAnimationFrame(el._raf);
+  if (reduced || !isFinite(from) || !isFinite(to) || from === to) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ms);
+    el.textContent = fmt(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) el._raf = requestAnimationFrame(step);
+  };
+  el._raf = requestAnimationFrame(step);
+}
+const BOX = ["height", "paddingTop", "paddingBottom", "marginTop", "marginBottom"];
+function boxFrames(el) {
+  const cs = getComputedStyle(el);
+  const open = { opacity: 1 }, shut = { opacity: 0 };
+  for (const k of BOX) { open[k] = k === "height" ? el.offsetHeight + "px" : cs[k]; shut[k] = "0px"; }
+  return [open, shut];
+}
+/** Блок раскрывается из нулевой высоты. */
+function grow(el, ms = 300) {
+  if (reduced || !el.isConnected) return;
+  const [open, shut] = boxFrames(el);
+  el.style.overflow = "hidden";
+  el.animate([shut, open], { duration: ms, easing: EASE }).finished.finally(() => (el.style.overflow = ""));
+}
+/** Блок схлопывается в ноль, затем done(). */
+function shrink(el, done, ms = 240) {
+  if (reduced || !el.isConnected) return done();
+  const [open, shut] = boxFrames(el);
+  el.style.overflow = "hidden";
+  const a = el.animate([open, shut], { duration: ms, easing: EASE, fill: "forwards" });
+  a.finished.then(() => { done(); a.cancel(); el.style.overflow = ""; }, () => {});
+}
+/** Появление сверху вниз с небольшой задержкой между элементами. */
+function stagger(nodes, step = 28, max = 12) {
+  if (reduced) return;
+  nodes.slice(0, max).forEach((n, i) =>
+    n.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: 360, delay: i * step, easing: EASE, fill: "backwards" }));
+}
+function pop(el) {
+  if (reduced) return;
+  el.animate([{ transform: "scale(.7)" }, { transform: "scale(1.12)", offset: .6 }, { transform: "scale(1)" }], { duration: 360, easing: EASE });
+}
+/** Подложка под выбранной вкладкой: переезжает к новой вкладке. */
+function pill(box) {
+  if (!box) return;
+  let p = box.querySelector(":scope > .pill");
+  if (!p) { p = h("span", "pill"); p.setAttribute("aria-hidden", "true"); box.prepend(p); }
+  const a = box.querySelector('[aria-current="page"], [aria-selected="true"]');
+  if (!a || !a.offsetWidth) { p.style.opacity = "0"; return; }
+  const first = !p.style.width;
+  if (first || reduced) p.style.transition = "none";
+  p.style.width = a.offsetWidth + "px";
+  p.style.height = a.offsetHeight + "px";
+  p.style.transform = "translate(" + a.offsetLeft + "px, " + a.offsetTop + "px)";
+  p.style.opacity = "1";
+  if (first) { void p.offsetWidth; p.style.transition = ""; }
+}
+const pills = () => { pill($(".nav")); pill($("#invTabs")); };
+addEventListener("resize", pills);
+document.fonts?.ready.then(pills);
+
 // ================================================================ курс ZEC → ₸
 // Касса сама обновляет курс (CoinGecko), здесь его только показываем и пересчитываем.
 let rate = { kzt_per_zec: 0, updated: 0, source: "" };
@@ -61,7 +134,8 @@ function zecFor(kzt) {
 function renderRate() {
   const el = $("#rate");
   const old = !rate.updated || Date.now() / 1000 - rate.updated > STALE;
-  el.textContent = rate.kzt_per_zec ? "1 ZEC ≈ " + fmtKzt(rate.kzt_per_zec) : "1 ZEC ≈ —";
+  if (rate.kzt_per_zec) tween(el, rate.kzt_per_zec, (v) => "1 ZEC ≈ " + fmtKzt(v), 700);
+  else el.textContent = "1 ZEC ≈ —";
   el.classList.toggle("stale", old);
   el.title = old
     ? "Курс давно не обновлялся: нет связи с " + (rate.source || "источником курса")
@@ -75,8 +149,9 @@ async function loadStatus() {
   try {
     wallet = await api("/api/status");
     dot.className = "dot ok";
-    $("#balance").textContent = wallet.balance;
-    $("#balanceKzt").textContent = approx(wallet.balance);
+    const bal = Number(wallet.balance);
+    tween($("#balance"), bal, (v) => (v === bal ? wallet.balance : String(Number(v.toFixed(8)))), 600);
+    if (rate.kzt_per_zec) tween($("#balanceKzt"), bal * rate.kzt_per_zec, (v) => "≈ " + fmtKzt(v), 600);
     $("#copyAddr").title = (wallet.wallet === "demo" ? "Демо-кошелёк testnet. " : "Кошелёк testnet. ") + "Нажми, чтобы скопировать адрес кассы";
   } catch (_) {
     dot.className = "dot bad";
@@ -97,7 +172,11 @@ function toast(ico, text, strong) {
   if (strong) p.append(" ", h("b", "", strong));
   t.append(p);
   $("#toasts").append(t);
-  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 300); }, 3500);
+  setTimeout(() => {
+    if (reduced) return t.remove();
+    t.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(24px)" }], { duration: 220, easing: "ease-in", fill: "forwards" })
+      .finished.then(() => shrink(t, () => t.remove(), 200));
+  }, 3500);
 }
 
 // ================================================================ разделы
@@ -107,6 +186,7 @@ function route() {
   const view = VIEWS.includes(v) ? v : "kassa";
   $$(".view").forEach((s) => (s.hidden = s.dataset.view !== view));
   $$(".nav a").forEach((a) => (a.dataset.view === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  requestAnimationFrame(pills);
   if (view === "invoices") renderInvoices();
   if (view === "sent") renderSent();
   if (view === "settings") renderSettings();
@@ -121,12 +201,20 @@ let current = null; // { pane, id }
 let invPoll = null;
 
 function setPane(pane) {
+  const h0 = ticket.offsetHeight;
   ticket.dataset.pane = pane;
-  ticket.classList.remove("is-cancelled");
+  if (!reduced) {
+    // новая сторона карточки проявляется и чуть всплывает, карточка плавно меняет высоту
+    ticket.querySelector('.pane[data-pane="' + pane + '"]').animate(
+      [{ opacity: 0, transform: "translateY(10px) scale(.985)" }, { opacity: 1, transform: "none" }],
+      { duration: 420, easing: EASE });
+    const h1 = ticket.offsetHeight;
+    if (h0 && h1 && Math.abs(h1 - h0) > 2) ticket.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 380, easing: EASE });
+  }
   // На телефоне счёт стоит под меню: прокручиваем к нему.
   if (pane !== "empty" && innerWidth <= 1000) requestAnimationFrame(() => ticket.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
-function resetTicket() { clearInterval(invPoll); current = null; setPane("empty"); }
+function resetTicket() { clearInterval(invPoll); current = null; ticket.classList.remove("is-cancelled"); setPane("empty"); }
 $$("[data-reset]").forEach((b) => b.addEventListener("click", () => { resetTicket(); $("#q").focus(); }));
 
 /** Главная сумма: в тенге, если счёт выставлен в тенге, иначе в ZEC с примерными тенге ниже. */
@@ -175,7 +263,12 @@ function showInvoice(inv) {
   clearInterval(invPoll);
   current = { pane: "invoice", id: inv.id };
   if (inv.status === "paid") return showPaid(inv);
-  $("#invQr").src = "/api/invoices/" + encodeURIComponent(inv.id) + "/qr.svg";
+  const img = $("#invQr");
+  if (img.dataset.for !== inv.id) {
+    img.dataset.for = inv.id;
+    img.classList.remove("ready");
+    img.src = "/api/invoices/" + encodeURIComponent(inv.id) + "/qr.svg";
+  }
   renderInvoice(inv);
   setPane("invoice");
   if (inv.status === "cancelled") return;
@@ -235,6 +328,7 @@ $("#sendBtn").addEventListener("click", async (e) => {
   }
 });
 
+$("#invQr").addEventListener("load", (e) => e.currentTarget.classList.add("ready"));
 $("#copyLink").addEventListener("click", (e) => copy(e.currentTarget.dataset.uri, "Ссылка на оплату скопирована"));
 $("#customer").addEventListener("click", () => {
   if (current && current.pane === "invoice") window.open("/c/" + encodeURIComponent(current.id), "zeckassa-customer", "width=720,height=900");
@@ -262,8 +356,10 @@ $("#cancelInv").addEventListener("click", async () => {
 const q = $("#q");
 function showError(msg) {
   const e = $("#error");
+  const was = !e.hidden;
   e.textContent = msg || "";
   e.hidden = !msg;
+  if (msg && !was) grow(e, 240);
 }
 
 async function run(text) {
@@ -319,7 +415,9 @@ function renderUnderstood(i) {
   const parts = [tok(i.action === "invoice" ? "Счёт" : "Перевод"), tok("Сумма", sum)];
   if (i.recipient) parts.push(tok("Кому", i.recipient));
   if (i.note) parts.push(tok("За", i.note));
+  const before = $$("#understood .tok").map((t) => t.textContent);
   box.replaceChildren(...parts);
+  stagger(parts.filter((t, k) => before[k] !== t.textContent), 40);
 }
 
 // ================================================================ итоги дня и новые оплаты
@@ -334,7 +432,9 @@ async function loadActivity() {
     }
   }
   known = paidNow;
-  $("#navOpen").textContent = a.open || "";
+  const cnt = $("#navOpen"), was = cnt.textContent;
+  cnt.textContent = a.open || "";
+  if (cnt.textContent && cnt.textContent !== was) pop(cnt);
   const parts = [];
   if (a.today_paid) parts.push("Сегодня оплачено счетов: " + a.today_paid + ", на " + a.today_in + " ZEC " + approx(a.today_in));
   if (a.open) parts.push("Ждут оплаты: " + a.open);
@@ -347,6 +447,7 @@ let invFilter = "all";
 $$("#invTabs button").forEach((b) => b.addEventListener("click", () => {
   invFilter = b.dataset.f;
   $$("#invTabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  pill($("#invTabs"));
   renderInvoices();
 }));
 
@@ -375,8 +476,10 @@ async function renderInvoices() {
   list = list.filter(f);
   const head = row([["Номер", "c-id"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Статус", ""], ["Когда", "c-when"]], "th");
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Здесь пусто. Выстави счёт на кассе")); return; }
-  box.replaceChildren(head, ...list.map((i) =>
-    row([["№ " + i.id, "c-id"], [cap(i.description), "c-main"], [sumCell(i.amount, i.kzt), "c-sum"], [badge(i.status), "c-st"], [ago(i.created), "c-when"]], "", () => showInvoice(i))));
+  const rows = list.map((i) =>
+    row([["№ " + i.id, "c-id"], [cap(i.description), "c-main"], [sumCell(i.amount, i.kzt), "c-sum"], [badge(i.status), "c-st"], [ago(i.created), "c-when"]], "", () => showInvoice(i)));
+  box.replaceChildren(head, ...rows);
+  stagger(rows);
 }
 
 async function renderSent() {
@@ -385,8 +488,10 @@ async function renderSent() {
   try { list = await api("/api/sent"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
   const head = row([["Кому", "c-main"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Когда", "c-when"]], "th tr-sent");
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Переводов пока нет. Напиши на кассе: «скинь 0.1 Айдару за обед»")); return; }
-  box.replaceChildren(head, ...list.map((s) =>
-    row([[s.to_label, "c-main"], [s.memo || "—", "c-main"], [sumCell(s.amount, null, "−"), "c-sum"], [ago(s.at), "c-when"]], "tr-sent")));
+  const rows = list.map((s) =>
+    row([[s.to_label, "c-main"], [s.memo || "—", "c-main"], [sumCell(s.amount, null, "−"), "c-sum"], [ago(s.at), "c-when"]], "tr-sent"));
+  box.replaceChildren(head, ...rows);
+  stagger(rows);
 }
 
 // ================================================================ меню и заказ
@@ -406,35 +511,83 @@ function setQty(id, qty) {
   renderMenuGrid();
   renderOrder();
 }
+// Карточки меню и строки заказа создаются один раз и потом только обновляются,
+// поэтому выбор позиции, счётчики и суммы меняются плавно, без перерисовки.
+const dishEls = new Map();
 function renderMenuGrid() {
   const grid = $("#menuGrid");
-  if (!menu.products.length) { grid.replaceChildren(h("p", "muted", "Меню пустое. Добавь позиции в настройках")); return; }
-  grid.replaceChildren(...menu.products.map((p) => {
-    const b = h("button", "dish");
-    b.type = "button";
+  if (!menu.products.length) { dishEls.clear(); grid.replaceChildren(h("p", "muted", "Меню пустое. Добавь позиции в настройках")); return; }
+  const ids = new Set(menu.products.map((p) => p.id));
+  for (const [id, el] of dishEls) if (!ids.has(id)) { el.remove(); dishEls.delete(id); }
+  const fresh = [];
+  const nodes = menu.products.map((p) => {
+    let b = dishEls.get(p.id);
+    if (!b) {
+      b = h("button", "dish");
+      b.type = "button";
+      b.append(h("span", "dish-name"), h("span", "dish-kzt"), h("span", "dish-zec"), h("span", "dish-qty"));
+      b.addEventListener("click", () => setQty(p.id, (order.get(p.id) || 0) + 1));
+      dishEls.set(p.id, b);
+      fresh.push(b);
+    }
     const qty = order.get(p.id) || 0;
-    if (qty) b.classList.add("in");
-    b.append(h("span", "dish-name", p.name), h("span", "dish-kzt", fmtKzt(p.kzt)), h("span", "dish-zec", "≈ " + zecFor(p.kzt) + " ZEC"));
-    if (qty) b.append(h("span", "dish-qty", String(qty)));
-    b.addEventListener("click", () => setQty(p.id, qty + 1));
+    b.querySelector(".dish-name").textContent = p.name;
+    b.querySelector(".dish-kzt").textContent = fmtKzt(p.kzt);
+    b.querySelector(".dish-zec").textContent = "≈ " + zecFor(p.kzt) + " ZEC";
+    const q = b.querySelector(".dish-qty");
+    const prev = Number(q.dataset.n || 0);
+    q.dataset.n = qty;
+    if (qty) q.textContent = String(qty);
+    b.classList.toggle("in", qty > 0);
+    b.setAttribute("aria-label", p.name + ", " + fmtKzt(p.kzt) + (qty ? ", в заказе: " + qty : ""));
+    if (qty && prev && qty !== prev) pop(q);
     return b;
-  }));
+  });
+  const same = nodes.length === grid.children.length && nodes.every((n, i) => grid.children[i] === n);
+  if (!same) grid.replaceChildren(...nodes);
+  stagger(fresh, 30);
 }
+
+const lineEls = new Map();
 function renderOrder() {
   const lines = [...order].map(([id, qty]) => ({ p: menu.products.find((x) => x.id === id), qty })).filter((l) => l.p);
-  $("#order").hidden = !lines.length;
-  if (!lines.length) return;
-  $("#orderLines").replaceChildren(...lines.map(({ p, qty }) => {
-    const li = h("li", "");
-    const minus = h("button", "btn btn-icon"); minus.type = "button"; minus.append(icon("minus")); minus.setAttribute("aria-label", "Убрать один: " + p.name);
-    const plus = h("button", "btn btn-icon"); plus.type = "button"; plus.append(icon("plus")); plus.setAttribute("aria-label", "Добавить ещё: " + p.name);
-    minus.addEventListener("click", () => setQty(p.id, qty - 1));
-    plus.addEventListener("click", () => setQty(p.id, qty + 1));
-    li.append(h("span", "ol-name", p.name), minus, h("span", "ol-qty", String(qty)), plus, h("span", "ol-sum", fmtKzt(p.kzt * qty)));
-    return li;
-  }));
+  const box = $("#order"), list = $("#orderLines");
+  const shown = !box.hidden;
+  if (!lines.length) {
+    if (!shown) return;
+    // весь заказ схлопывается одним движением, строки убираем после
+    shrink(box, () => {
+      if (order.size) return;
+      box.hidden = true;
+      list.replaceChildren();
+      lineEls.clear();
+      delete $("#orderKzt").dataset.v;
+    });
+    return;
+  }
+  for (const [id, li] of lineEls) if (!order.has(id)) { lineEls.delete(id); shrink(li, () => li.remove(), 200); }
+  for (const { p, qty } of lines) {
+    let li = lineEls.get(p.id);
+    if (!li) {
+      li = h("li", "");
+      const minus = h("button", "btn btn-icon"); minus.type = "button"; minus.append(icon("minus")); minus.setAttribute("aria-label", "Убрать один: " + p.name);
+      const plus = h("button", "btn btn-icon"); plus.type = "button"; plus.append(icon("plus")); plus.setAttribute("aria-label", "Добавить ещё: " + p.name);
+      minus.addEventListener("click", () => setQty(p.id, (order.get(p.id) || 0) - 1));
+      plus.addEventListener("click", () => setQty(p.id, (order.get(p.id) || 0) + 1));
+      li.append(h("span", "ol-name"), minus, h("span", "ol-qty"), plus, h("span", "ol-sum"));
+      list.append(li);
+      lineEls.set(p.id, li);
+      if (shown) grow(li, 260);
+    }
+    li.querySelector(".ol-name").textContent = p.name;
+    const q = li.querySelector(".ol-qty");
+    if (q.textContent && q.textContent !== String(qty)) pop(q);
+    q.textContent = String(qty);
+    tween(li.querySelector(".ol-sum"), p.kzt * qty, fmtKzt, 320);
+  }
+  if (!shown) { box.hidden = false; grow(box, 320); }
   const total = lines.reduce((s, l) => s + l.p.kzt * l.qty, 0);
-  $("#orderKzt").textContent = fmtKzt(total);
+  tween($("#orderKzt"), total, fmtKzt);
   $("#orderZec").textContent = "≈ " + zecFor(total) + " ZEC, точная сумма будет в счёте";
 }
 $("#orderClear").addEventListener("click", () => { order.clear(); renderMenuGrid(); renderOrder(); });
