@@ -142,7 +142,7 @@ function classify(text) {
   return null;
 }
 
-const ENDINGS = ["ому", "ему", "ова", "ой", "ей", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й"];
+const ENDINGS = ["ому", "ему", "ова", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й"];
 function stem(word) {
   const w = word.toLowerCase();
   for (const e of ENDINGS) {
@@ -156,8 +156,46 @@ function stem(word) {
 function sameWord(a, b) {
   a = a.toLowerCase(); b = b.toLowerCase();
   if (a === b) return true;
+  // основы совпадают целиком: «Машхуру» — не «Маша», «Айдарбеку» — не «Айдар»
   const sa = stem(a), sb = stem(b);
-  return Array.from(sa).length >= 3 && Array.from(sb).length >= 3 && (sa === sb || sa.startsWith(sb) || sb.startsWith(sa));
+  return Array.from(sa).length >= 3 && sa === sb;
+}
+
+const NEGATIONS = ["не", "нельзя", "ненадо", "not", "don't", "dont", "never", "жіберме", "төлеме", "аударма", "емес"];
+const negated = (ws) => ws.some((w) => NEGATIONS.includes(clean(w).toLowerCase().replace("’", "'")));
+
+// «1 500 тг», «30 000 ₸» → «1500», «30000»
+function joinDigitGroups(text) {
+  const out = [];
+  for (const w of words(text)) {
+    const d = (w.match(/^[0-9]*/) || [""])[0].length;
+    const group = d === 3 && !/[0-9.,]/.test(w.slice(3));
+    const prev = out[out.length - 1];
+    if (prev !== undefined && group && /^[0-9]+$/.test(prev) && (prev.length <= 3 || prev.length % 4 === 3)) { out[out.length - 1] = prev + w; continue; }
+    out.push(w);
+  }
+  return out;
+}
+
+function hasCurrency(ws, i) {
+  const raw = clean(ws[i]).toLowerCase();
+  const suffix = raw.replace(/^[0-9.,]+/, "");
+  return ws[i].includes("₸") || (suffix !== "" && isCurrency(suffix)) || (ws[i + 1] !== undefined && isCurrency(clean(ws[i + 1]).toLowerCase()));
+}
+
+// Какое число — сумма: с валютой, потом после «на», иначе единственное до «за». Иначе переспросить.
+function pickAmount(ws) {
+  const noteAt = ws.findIndex((w) => ["за", "for"].includes(clean(w).toLowerCase()));
+  const nums = [];
+  ws.forEach((w, i) => { if (noteAt >= 0 && i >= noteAt) return; const a = amountIn(w); if (a) nums.push({ ...a, i }); });
+  if (!nums.length) bail("не вижу сумму: напиши её цифрами, например 0.05");
+  const cur = nums.filter((n) => hasCurrency(ws, n.i));
+  if (cur.length === 1) return cur[0];
+  if (cur.length > 1) bail("во фразе несколько сумм: оставь одну");
+  const na = nums.filter((n) => n.i > 0 && ["на", "on"].includes(clean(ws[n.i - 1]).toLowerCase()));
+  if (na.length === 1) return na[0];
+  if (nums.length === 1) return nums[0];
+  bail("не понял, какое число — сумма. Добавь валюту: например 0.01 ZEC или 3000 тг");
 }
 function nameInText(name, text) {
   const ws = words(text).map(clean);
@@ -166,16 +204,13 @@ function nameInText(name, text) {
 }
 
 function rules(text, contacts) {
-  const ws = words(text);
+  const ws = joinDigitGroups(text);
   if (!ws.length) bail("напиши, что сделать: например «выстави счёт на 0.05 за латте»");
   const action = classify(text);
   if (!action) bail("не понял, это счёт или перевод. Начни с «выстави счёт…» или «скинь…»");
-  let amountIdx = -1, found = null;
-  for (let i = 0; i < ws.length; i++) {
-    const a = amountIn(ws[i]);
-    if (a) { amountIdx = i; found = a; break; }
-  }
-  if (!found) bail("не вижу сумму: напиши её цифрами, например 0.05");
+  if (negated(ws)) bail("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
+  const found = pickAmount(ws);
+  const amountIdx = found.i;
   const kzt = tengeAmount(ws, amountIdx, found.text);
   const zats = kzt !== null ? 0 : found.zats;
 
@@ -257,7 +292,12 @@ function pct(s) {
     return /[A-Za-z0-9\-._~]/.test(c) ? c : "%" + b.toString(16).toUpperCase().padStart(2, "0");
   }).join("");
 }
-const uri = (inv) => "zcash:" + inv.address + "?amount=" + fmtZec(inv.zats) + "&memo=" + b64url(utf8(memo(inv))) + "&message=" + pct(inv.description);
+// Остаток по действующей версии: после частичной оплаты QR просит только его.
+function due(inv) {
+  const got = (inv.payments || []).filter((p) => p.v === inv.version || !inv.quotes.some((q) => q.v === p.v)).reduce((a, p) => a + p.zats, 0);
+  return Math.max(0, inv.zats - got);
+}
+const uri = (inv) => "zcash:" + inv.address + "?amount=" + fmtZec(due(inv) || inv.zats) + "&memo=" + b64url(utf8(memo(inv))) + "&message=" + pct(inv.description);
 
 // Метка INV:<номер> или INV:<номер>-<версия>; первая метка в заметке — единственная.
 function parseTag(memoText) {
@@ -337,7 +377,8 @@ function invoiceView(i) {
     paid_amount: fmtZec(i.paid_zats), confirmed: i.confirmed, txid: i.txids.length ? i.txids[i.txids.length - 1] : null,
     uri: uri(i), created: i.created, paid_at: i.paid_at, kzt: i.kzt, rate: i.rate, items: i.items,
     version: i.version, rate_at: q.rate_at, expires: q.expires, expires_in: q.expires ? Math.max(0, q.expires - t) : null,
-    qr: status === "open" || status === "partial" ? "/api/invoices/" + i.id + "/qr.svg?v=" + i.version : null,
+    qr: status === "open" || status === "partial" ? "/api/invoices/" + i.id + "/qr.svg?v=" + i.version + "&due=" + due(i) : null,
+    due_amount: fmtZec(due(i)),
     paid_version: i.paid_version || null, late: !!i.late, extra_amount: i.extra_zats > 0 ? fmtZec(i.extra_zats) : null,
     cancelled: !!i.cancelled,
   };
@@ -493,11 +534,11 @@ function draft(st, i) {
     { label: "Адрес из тестовой сети", ok: true },
     { label: checked.shielded ? "Перевод скрытый: сумму и заметку никто не увидит" : "Адрес открытый: перевод будет виден всем", ok: checked.shielded },
     { label: "Не больше лимита " + fmtZec(MAX_ZATS) + " ZEC за раз", ok: i.zats <= MAX_ZATS },
-    { label: "Хватает денег (с комиссией " + fmtZec(FEE) + " ZEC)", ok: st.wallet.balance >= i.zats + FEE },
+    { label: "Хватает денег (с комиссией до " + fmtZec(FEE) + " ZEC)", ok: st.wallet.balance >= i.zats + FEE },
     { label: "Сумма и получатель взяты из твоей фразы", ok: true },
   ];
   const d = {
-    id: newId(), to_label: toLabel, to, to_short: short(to), zats: i.zats, amount: fmtZec(i.zats), fee: fmtZec(FEE),
+    id: newId(), to_label: toLabel, to, to_short: short(to), zats: i.zats, amount: fmtZec(i.zats), fee: "до " + fmtZec(FEE),
     memo: Array.from(i.note).slice(0, 200).join(""), checks, blocked: checks.some((c) => !c.ok), expires: now() + DRAFT_TTL,
   };
   for (const [k, v] of Object.entries(st.drafts)) if (v.expires <= now()) delete st.drafts[k];
@@ -505,7 +546,7 @@ function draft(st, i) {
   return d;
 }
 
-const sentView = (s) => ({ txid: s.txid, to_label: s.to_label, amount: fmtZec(s.zats), memo: s.memo, at: s.at, explorer: null });
+const sentView = (s) => ({ txid: s.txid, to_label: s.to_label, amount: fmtZec(s.zats), memo: s.memo, at: s.at, explorer: null, fee: fmtZec(s.fee || FEE), unknown: false });
 
 function findInvoice(st, id) {
   return st.invoices.find((i) => i.id === id) || bail("нет счёта " + id, 404);
@@ -626,7 +667,7 @@ async function route(method, path, body, query) {
     const s = statusAt(inv, now());
     if (s === "expired") bail("срок счёта истёк: обнови его по текущему курсу");
     if (s !== "open" && s !== "partial") return invoiceView(inv);
-    const left = Math.max(0, inv.zats - inv.payments.filter((p) => p.v === inv.version).reduce((a, p) => a + p.zats, 0));
+    const left = due(inv);
     if (left > 0) {
       st.wallet.balance += left;
       st.wallet.incoming.push({ txid: fakeTxid(), zats: left, memo: memo(inv), confirmed: true });
@@ -658,6 +699,8 @@ async function route(method, path, body, query) {
       const name = String(body.name || "").trim();
       if (!name || Array.from(name).length > 40) bail("имя от 1 до 40 символов");
       checkAddress(String(body.address || ""));
+      const old = Object.keys(st.contacts).find((k) => nameInText(k, name) && nameInText(name, k));
+      if (old) bail("контакт «" + old + "» уже есть. Выбери другое имя");
       st.contacts[name] = String(body.address).trim();
       return { ok: true };
     });

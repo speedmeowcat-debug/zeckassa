@@ -98,7 +98,19 @@ fn main() -> Result<()> {
     let agent = build(&cli)?;
     match &cli.cmd {
         Cmd::Serve { bind, interval } => {
-            let s = agent.status()?;
+            // Сеть (mixnet Nym) иногда не отвечает с первого раза: пробуем ещё, а не падаем.
+            let mut attempt = 1;
+            let s = loop {
+                match agent.status() {
+                    Ok(s) => break s,
+                    Err(e) if attempt < 5 => {
+                        eprintln!("Кошелёк пока не отвечает ({e}). Повтор через {} с, попытка {} из 5", 10 * attempt, attempt + 1);
+                        std::thread::sleep(std::time::Duration::from_secs(10 * attempt));
+                        attempt += 1;
+                    }
+                    Err(e) => return Err(e.context("кошелёк не отвечает: проверь интернет и запусти кассу ещё раз")),
+                }
+            };
             println!("Кошелёк: {} ({}), адрес {}, баланс {} ZEC", s.wallet, s.network, s.address_short, s.balance);
             if cli.llm_url.is_some() {
                 println!("Модель: {} (если не ответит — работают правила)", cli.llm_model);

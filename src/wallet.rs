@@ -24,8 +24,37 @@ pub struct Incoming {
     pub confirmed: bool,
 }
 
-/// Стандартная комиссия ZIP-317 для простого перевода: 0.0001 ZEC.
+/// Верхняя граница комиссии сети для простого перевода (ZIP-317): 0.0001 ZEC.
+/// Настоящую комиссию кошелёк называет перед отправкой, она бывает меньше (0.00002).
 pub const FEE: u64 = 10_000;
+
+/// Отправленный перевод: txid и настоящая комиссия.
+#[derive(Debug, Clone)]
+pub struct SendResult {
+    pub txid: String,
+    pub fee: u64,
+}
+
+/// Наш перевод, который кошелёк видит в своей истории.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub txid: String,
+    pub to: String,
+    pub zats: u64,
+    pub memo: String,
+    pub fee: u64,
+}
+
+/// Перевод мог уйти, а мог и нет: кошелёк сорвался уже после команды «отправить».
+/// Повторять такой перевод нельзя, пока касса не найдёт его в истории кошелька.
+#[derive(Debug)]
+pub struct SendUnknown(pub String);
+impl std::fmt::Display for SendUnknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl std::error::Error for SendUnknown {}
 
 pub trait Wallet: Send {
     /// "demo" или "zingo".
@@ -34,10 +63,14 @@ pub trait Wallet: Send {
     fn address(&mut self) -> Result<String>;
     /// Подтверждённый скрытый баланс в затошах.
     fn balance(&mut self) -> Result<u64>;
-    /// Отправляет один скрытый перевод. Возвращает txid.
-    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<String>;
+    /// Отправляет один скрытый перевод. Ошибка `SendUnknown` — перевод мог уйти.
+    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<SendResult>;
     /// Входящие переводы с заметками.
     fn incoming(&mut self) -> Result<Vec<Incoming>>;
+    /// Наши отправленные переводы (для сверки «неизвестно, ушёл ли»).
+    fn outgoing(&mut self) -> Result<Vec<Outgoing>> {
+        Ok(vec![])
+    }
     /// Только демо: «клиент оплатил» — кладёт входящий перевод в кошелёк.
     fn simulate_incoming(&mut self, _zats: u64, _memo: &str) -> Result<String> {
         bail!("имитация оплаты есть только в демо-кошельке")
@@ -91,7 +124,7 @@ impl Wallet for DemoWallet {
     fn balance(&mut self) -> Result<u64> {
         Ok(self.load()?.balance)
     }
-    fn send(&mut self, _to: &str, zats: u64, _memo: &str) -> Result<String> {
+    fn send(&mut self, _to: &str, zats: u64, _memo: &str) -> Result<SendResult> {
         let mut l = self.load()?;
         let need = zats + FEE;
         if l.balance < need {
@@ -99,7 +132,7 @@ impl Wallet for DemoWallet {
         }
         l.balance -= need;
         self.save(&l)?;
-        Ok(fake_txid())
+        Ok(SendResult { txid: fake_txid(), fee: FEE })
     }
     fn incoming(&mut self) -> Result<Vec<Incoming>> {
         Ok(self.load()?.incoming)
@@ -134,7 +167,9 @@ pub struct Zingo {
 struct Session {
     child: Child,
     stdin: ChildStdin,
-    rx: Receiver<String>,
+    /// Строки zingo-cli: true — из stdout (ответы команд), false — из stderr
+    /// (отчёты синхронизации, ошибки команд, служебные сообщения).
+    rx: Receiver<(bool, String)>,
 }
 
 impl Drop for Session {
@@ -153,7 +188,9 @@ impl Drop for Session {
 
 /// Первая команда ждёт подключения к сети и синхронизации, поэтому дольше.
 const FIRST_TIMEOUT: Duration = Duration::from_secs(600);
-const CMD_TIMEOUT: Duration = Duration::from_secs(180);
+const CMD_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(5) } else { Duration::from_secs(180) };
+/// Пауза перед новым запуском zingo-cli, если сеть не ответила.
+const RETRY_PAUSE: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(5) };
 
 impl Zingo {
     /// Настройки из переменных окружения: ZINGO_CLI, ZINGO_DATA_DIR, ZINGO_SERVER.
@@ -183,11 +220,11 @@ impl Zingo {
         let (tx, rx) = channel();
         let out = child.stdout.take().expect("stdout");
         let err = child.stderr.take().expect("stderr");
-        for r in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
+        for (is_out, r) in [(true, Box::new(out) as Box<dyn Read + Send>), (false, Box::new(err))] {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(r).lines().map_while(|l| l.ok()) {
-                    if tx.send(line).is_err() {
+                    if tx.send((is_out, line)).is_err() {
                         break;
                     }
                 }
@@ -200,15 +237,17 @@ impl Zingo {
     /// Отправляет команду и ждёт её ответ: первый целый блок `[...]` или `{...}`.
     /// Служебные строки и отчёт фоновой синхронизации («Sync result: {...}») пропускаются.
     fn cmd(&mut self, line: &str) -> Result<String> {
-        // Подключение через Nym иногда срывается на старте: пробуем ещё раз.
+        // Подключение через Nym иногда срывается на старте. Тогда закрываем этот zingo-cli
+        // и запускаем заново. Команду «confirm» не повторяем никогда: перевод мог уйти.
         let mut tries = 0;
         loop {
             let fresh = self.sess.is_none();
             match self.cmd_once(line) {
-                Err(e) if fresh && self.sess.is_none() && tries < 3 => {
+                Err(e) if fresh && line != "confirm" && tries < 3 => {
                     tries += 1;
-                    eprintln!("zingo-cli не подключился ({e}), попытка {}", tries + 1);
-                    std::thread::sleep(Duration::from_secs(5));
+                    self.sess = None;
+                    eprintln!("  zingo-cli не подключился ({e}), попытка {} из 4", tries + 1);
+                    std::thread::sleep(RETRY_PAUSE * tries);
                 }
                 r => return r,
             }
@@ -224,24 +263,37 @@ impl Zingo {
             self.sess = Some(self.start()?);
         }
         let s = self.sess.as_mut().expect("session");
-        while s.rx.try_recv().is_ok() {}
+        while let Ok((_, l)) = s.rx.try_recv() {
+            log_stderr(&l);
+        }
         writeln!(s.stdin, "{line}").and_then(|_| s.stdin.flush()).context("zingo-cli закрылся")?;
         let deadline = Instant::now() + if first { FIRST_TIMEOUT } else { CMD_TIMEOUT };
         let mut reply = Reply::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match s.rx.recv_timeout(left) {
-                Ok(l) => match reply.feed(&l) {
+                // stderr: отчёт синхронизации и прочее — мимо ответа; ошибка команды — ответ
+                Ok((false, l)) => {
+                    if reply.buf.is_empty() && is_command_error(&l) {
+                        return Err(anyhow!("zingo-cli {}: {}", line.split_whitespace().next().unwrap_or(""), l.trim()));
+                    }
+                    log_stderr(&l);
+                    reply.noise.push(l);
+                }
+                Ok((true, l)) => match reply.feed(&l) {
                     Feed::More => {}
-                    // Отчёт синхронизации может прийти без своей строки «Sync result:», а ответ
-                    // на JSON-команду обязан разбираться как JSON. Чужие блоки пропускаем.
-                    Feed::Done(text) if text.contains("sync start height") || (line != "balance" && first_json(&text).is_err()) => {
+                    // ответ на JSON-команду обязан разбираться как JSON; чужие блоки пропускаем
+                    Feed::Done(text) if line != "balance" && first_json(&text).is_err() => {
                         reply = Reply::default();
                     }
                     Feed::Done(text) => return Ok(text),
                     Feed::Error(e) => bail!("zingo-cli {line}: {e}"),
                 },
-                Err(RecvTimeoutError::Timeout) => bail!("zingo-cli не ответил на «{line}» вовремя"),
+                Err(RecvTimeoutError::Timeout) => {
+                    // Ответ потерян: этот zingo-cli больше не в такт с кассой, запускаем новый.
+                    self.sess = None;
+                    bail!("zingo-cli не ответил на «{}» вовремя", line.split_whitespace().next().unwrap_or(""))
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.sess = None;
                     bail!("zingo-cli завершился: {}", reply.noise.join(" | "));
@@ -310,6 +362,20 @@ impl Reply {
         } else {
             Feed::More
         }
+    }
+}
+
+/// Ошибка выполнения команды (zingo-cli пишет её в stderr), а не фоновое сообщение.
+fn is_command_error(l: &str) -> bool {
+    let t = l.trim().to_lowercase();
+    t.starts_with("error") && !t.starts_with("error: save failed") && !t.starts_with("error awaiting sync")
+}
+
+/// Ошибки синхронизации и сети показываем в журнале кассы, остальное молча.
+fn log_stderr(l: &str) {
+    let t = l.trim().to_lowercase();
+    if t.starts_with("sync error") || t.starts_with("error") {
+        eprintln!("  zingo-cli: {}", l.trim());
     }
 }
 
@@ -382,6 +448,28 @@ pub fn parse_incoming(v: &serde_json::Value) -> Vec<Incoming> {
         .unwrap_or_default()
 }
 
+/// Из ответа `messages` — наши отправленные переводы.
+pub fn parse_outgoing(v: &serde_json::Value) -> Vec<Outgoing> {
+    v["value_transfers"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|t| t["kind"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("sent")))
+                .map(|t| Outgoing {
+                    txid: t["txid"].as_str().unwrap_or_default().to_string(),
+                    to: t["recipient_address"].as_str().unwrap_or_default().to_string(),
+                    zats: t["value"].as_u64().unwrap_or(0),
+                    memo: t["memos"]
+                        .as_array()
+                        .map(|m| m.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default(),
+                    fee: t["transaction_fee"].as_u64().unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Складывает confirmed_orchard/sapling строки из текста `balance`.
 pub fn parse_balance(text: &str) -> u64 {
     text.lines()
@@ -422,20 +510,36 @@ impl Wallet for Zingo {
         self.bal = Some((Instant::now(), b));
         Ok(b)
     }
-    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<String> {
+    /// В два шага: `send` только считает перевод и называет комиссию (ошибка здесь —
+    /// денег не тронули), `confirm` подписывает и отправляет. Сбой на втором шаге —
+    /// `SendUnknown`: перевод мог уйти, касса проверит его по истории кошелька.
+    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<SendResult> {
         let mut p = serde_json::json!({ "address": to, "amount": zats });
         if !memo.is_empty() {
             p["memo"] = memo.into();
         }
         let arg = serde_json::to_string(&[p])?;
         self.bal = None;
-        let v = first_json(&self.cmd(&format!("quicksend {}", shell_quote(&arg)))?)?;
-        v["txids"]
+        let proposal = first_json(&self.cmd(&format!("send {}", shell_quote(&arg)))?)?;
+        let fee = proposal["fee"].as_u64().ok_or_else(|| anyhow!("кошелёк не назвал комиссию: {proposal}"))?;
+        if fee > FEE * 2 {
+            let _ = self.cmd("decline");
+            bail!("кошелёк просит комиссию {} ZEC — больше обычного, перевод отменён", crate::amount::fmt_zec(fee));
+        }
+        let unknown = |e: String| anyhow::Error::new(SendUnknown(e));
+        let reply = self.cmd("confirm").map_err(|e| unknown(e.to_string()))?;
+        let v = first_json(&reply).map_err(|e| unknown(e.to_string()))?;
+        let txid = v["txids"]
             .as_array()
             .and_then(|a| a.first())
             .and_then(|t| t.as_str())
             .map(str::to_string)
-            .ok_or_else(|| anyhow!("quicksend не вернул txid: {v}"))
+            .ok_or_else(|| unknown(format!("кошелёк не вернул txid: {v}")))?;
+        Ok(SendResult { txid, fee })
+    }
+    fn outgoing(&mut self) -> Result<Vec<Outgoing>> {
+        let v = first_json(&self.cmd("messages")?)?;
+        Ok(parse_outgoing(&v))
     }
     fn incoming(&mut self) -> Result<Vec<Incoming>> {
         // Синхронизацию просим после ответа: её отчёт придёт в паузе между сверками,
@@ -508,5 +612,81 @@ mod session_tests {
         assert_eq!(v["value_transfers"][0]["memos"][0], "INV:a }]");
         assert!(matches!(Reply::default().feed("Error: insufficient funds"), Feed::Error(_)));
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    /// Поддельный zingo-cli на sh. Ведёт себя как настоящий в плохой день:
+    /// первый запуск — сеть не отвечает; отчёт синхронизации (в stderr) печатается
+    /// посреди ответа; на «confirm» перевод уходит, а программа падает.
+    fn fake_zingo(dir: &Path) -> Zingo {
+        std::fs::create_dir_all(dir).unwrap();
+        let script = dir.join("fake-zingo.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+D="$(dirname "$0")"
+n=$(cat "$D/starts" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$D/starts"
+if [ "$n" = 1 ]; then
+  echo "Error: mixnet bootstrap failed: connection timed out" >&2
+  while read -r line; do :; done
+  exit 0
+fi
+echo "Launching sync task..."
+while read -r line; do
+  case "$line" in
+    addresses*)
+      echo '['
+      echo '  {'
+      printf '{
+  "scan_ranges": [
+    {
+      "priority": "Scanned"
+    }
+  ],
+  "sync_start_height": 1
+}
+' >&2
+      sleep 0.1
+      echo '    "encoded_address": "utest1fake"'
+      echo '  }'
+      echo ']' ;;
+    send*) echo '{'; echo '  "fee": 2000'; echo '}' ;;
+    confirm*) echo "sent" > "$D/confirmed"; exit 1 ;;
+    messages*) printf '{
+  "value_transfers": [
+    {"txid": "t1", "kind": "sent", "value": 5, "recipient_address": "utest1x", "memos": ["m"], "transaction_fee": 2000}
+  ]
+}
+' ;;
+    quit*) exit 0 ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&script).status().unwrap();
+        let mut z = Zingo::from_env(dir);
+        z.bin = script.to_string_lossy().into_owned();
+        z
+    }
+
+    #[test]
+    fn zingo_survives_bad_network_and_sync_noise() {
+        let dir = std::env::temp_dir().join(format!("zeckassa-z-{}", crate::store::new_id()));
+        let mut z = fake_zingo(&dir);
+        // первый запуск сорвался — касса сама перезапустила zingo-cli
+        assert_eq!(z.address().unwrap(), "utest1fake");
+        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().trim(), "2");
+        // отчёт синхронизации посреди ответа больше не ломает разбор
+        z.addr = None;
+        assert_eq!(z.address().unwrap(), "utest1fake");
+        // перевод ушёл, а кошелёк упал: это «неизвестно», а не «не отправлено»
+        let e = z.send("utest1x", 5, "m").unwrap_err();
+        assert!(e.downcast_ref::<SendUnknown>().is_some(), "{e}");
+        assert!(dir.join("confirmed").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().trim(), "2", "confirm не повторяется");
+        // после перезапуска касса находит перевод в истории кошелька
+        let out = z.outgoing().unwrap();
+        assert_eq!((out[0].txid.as_str(), out[0].fee), ("t1", 2000));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

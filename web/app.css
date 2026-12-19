@@ -334,7 +334,12 @@ button.tr:hover { background: #fcfbf9; }
   .composer .btn { width: 100%; }
   .t-main { font-size: 36px; }
   .tr, .tr-sent, .tr-con { grid-template-columns: 1fr auto; }
-  .tr .c-id, .tr .c-when, .tr .c-st { display: none; }
+  .tr .c-id, .tr .c-when { display: none; }
+  /* статус счёта на телефоне — второй строкой под названием */
+  .tr-inv .c-st { grid-column: 1; grid-row: 2; }
+  .tr-inv .c-sum { grid-row: 1 / span 2; }
+  .tr-inv.th .c-st { display: none; }
+  .tr-inv.th .c-sum { grid-row: auto; }
   .tr-menu { grid-template-columns: 1fr auto auto; }
   .tr-menu .c-sum:nth-of-type(3) { display: none; }
   .row-card { flex-wrap: wrap; }

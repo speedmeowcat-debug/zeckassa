@@ -119,6 +119,28 @@ const JS: &str = include_str!("../web/app.js");
 /// Экран покупателя: второй монитор или планшет, повёрнутый к клиенту.
 const CUSTOMER: &str = include_str!("../web/customer.html");
 
+/// Касса слушает только этот компьютер, но в том же браузере могут быть открыты чужие
+/// сайты. Пускаем запросы только к адресу кассы (защита от подмены DNS) и только
+/// со страниц самой кассы: чужая страница не может выставить счёт или отправить перевод.
+async fn same_site_only(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let h = req.headers();
+    let get = |k: header::HeaderName| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let host = get(header::HOST);
+    let host_name = host.rsplit_once(':').map_or(host.as_str(), |(n, _)| n);
+    if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]" | "") {
+        return (StatusCode::FORBIDDEN, "касса открывается только по адресу 127.0.0.1").into_response();
+    }
+    if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
+        let origin = get(header::ORIGIN);
+        let fetch_site = get(header::HeaderName::from_static("sec-fetch-site"));
+        let own = origin.is_empty() || origin == format!("http://{host}");
+        if !own || fetch_site == "cross-site" || fetch_site == "same-site" {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": "запрос не со страницы кассы" }))).into_response();
+        }
+    }
+    next.run(req).await
+}
+
 pub fn router(agent: Arc<Agent>) -> Router {
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
@@ -200,6 +222,7 @@ pub fn router(agent: Arc<Agent>) -> Router {
                 blocking(&a, move |a| a.confirm(&r.quote_id, Some(&id))).await
             }),
         )
+        .layer(axum::middleware::from_fn(same_site_only))
         .with_state(agent)
 }
 

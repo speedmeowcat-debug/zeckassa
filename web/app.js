@@ -258,7 +258,7 @@ function renderInvoice(inv) {
   b.textContent = STATUS[inv.status];
   b.className = "badge " + BADGE[inv.status];
   $("#invCap").textContent =
-    inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC. Доплатить можно по этому же QR"
+    inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC. QR — на остаток " + inv.due_amount + " ZEC"
     : inv.status === "cancelled" ? "Счёт отменён, оплатить его больше нельзя"
     : inv.status === "expired" ? ""
     : "Отсканируй кошельком Zcash";
@@ -427,7 +427,7 @@ function showDraft(d) {
   $("#drTo").textContent = d.to_label;
   $("#drAddr").textContent = d.to_short;
   $("#drAmount").textContent = d.amount;
-  $("#drSub").textContent = [approx(d.amount), d.memo ? "за «" + d.memo + "»" : "", "комиссия " + d.fee + " ZEC"].filter(Boolean).join(", ");
+  $("#drSub").textContent = [approx(d.amount), d.memo ? "за «" + d.memo + "»" : "", "комиссия сети " + d.fee + " ZEC"].filter(Boolean).join(", ");
   $("#drChecks").replaceChildren(...d.checks.map((c) => h("li", c.ok ? "" : "no", c.label)));
   $("#drBlocked").hidden = !d.blocked;
   const btn = $("#sendBtn");
@@ -602,10 +602,10 @@ async function renderInvoices() {
   try { list = await api("/api/invoices"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
   const f = { all: () => true, open: (i) => ["open", "partial", "expired"].includes(i.status), paid: (i) => i.status === "paid", cancelled: (i) => i.status === "cancelled" }[invFilter];
   list = list.filter(f);
-  const head = row([["Номер", "c-id"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Статус", ""], ["Когда", "c-when"]], "th");
+  const head = row([["Номер", "c-id"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Статус", "c-st"], ["Когда", "c-when"]], "th tr-inv");
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Здесь пусто. Выстави счёт на кассе")); return; }
   const rows = list.map((i) =>
-    row([["№ " + i.id, "c-id"], [cap(i.description), "c-main"], [sumCell(i.amount, i.kzt), "c-sum"], [badge(i.status), "c-st"], [ago(i.created), "c-when"]], "", () => showInvoice(i)));
+    row([["№ " + i.id, "c-id"], [cap(i.description), "c-main"], [sumCell(i.amount, i.kzt), "c-sum"], [badge(i.status), "c-st"], [ago(i.created), "c-when"]], "tr-inv", () => showInvoice(i)));
   box.replaceChildren(head, ...rows);
   stagger(rows);
 }
@@ -616,8 +616,16 @@ async function renderSent() {
   try { list = await api("/api/sent"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
   const head = row([["Кому", "c-main"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Когда", "c-when"]], "th tr-sent");
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Переводов пока нет. Напиши на кассе: «скинь 0.1 Айдару за обед»")); return; }
+  const who = (s) => {
+    if (!s.unknown) return s.to_label;
+    const cell = h("span", "", s.to_label + " ");
+    cell.append(h("span", "badge late", "Проверяем"));
+    cell.title = "Кошелёк сорвался во время отправки. Касса ищет этот перевод в истории кошелька. Не отправляй его повторно";
+    return cell;
+  };
+  const what = (s) => [s.memo || "—", s.fee ? "комиссия " + s.fee : ""].filter(Boolean).join(" · ");
   const rows = list.map((s) =>
-    row([[s.to_label, "c-main"], [s.memo || "—", "c-main"], [sumCell(s.amount, null, "−"), "c-sum"], [ago(s.at), "c-when"]], "tr-sent"));
+    row([[who(s), "c-main"], [what(s), "c-main"], [sumCell(s.amount, null, "−"), "c-sum"], [ago(s.at), "c-when"]], "tr-sent"));
   box.replaceChildren(head, ...rows);
   stagger(rows);
 }

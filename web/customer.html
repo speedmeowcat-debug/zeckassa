@@ -159,7 +159,7 @@ async function tick() {
     $("#payBox").hidden = expired || !inv.qr;
     $("#expired").hidden = !expired;
     $("#waitText").textContent = expired ? "Ждём новый счёт"
-      : inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC" : "Ждём оплату";
+      : inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC. Осталось " + inv.due_amount + " ZEC" : "Ждём оплату";
     if (inv.qr && inv.qr !== shownQr) {
       if (shownQr) $("#renewed").hidden = false;
       shownQr = inv.qr;

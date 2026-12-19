@@ -143,13 +143,24 @@ impl Invoice {
         m.trim_end().to_string()
     }
 
+    /// Сколько ещё нужно по действующей версии: после частичной оплаты — остаток.
+    pub fn due(&self) -> u64 {
+        let got: u64 = self.payments.iter().filter(|p| p.v == self.version || self.quote(p.v).is_none()).map(|p| p.zats).sum();
+        self.zats.saturating_sub(got)
+    }
+
     /// Ссылка ZIP-321 действующей версии: её содержит QR-код, любой кошелёк Zcash её понимает.
-    /// Сумма — та, которую получит касса; комиссию сети платит покупатель сверху.
+    /// Сумма — остаток к оплате (без частичных оплат — вся сумма), её и получит касса;
+    /// комиссию сети платит покупатель сверху.
     pub fn uri(&self) -> String {
+        let due = match self.due() {
+            0 => self.zats,
+            d => d,
+        };
         format!(
             "zcash:{}?amount={}&memo={}&message={}",
             self.address,
-            fmt_zec(self.zats),
+            fmt_zec(due),
             b64url(self.memo().as_bytes()),
             pct(&self.description)
         )
@@ -225,12 +236,19 @@ impl Invoice {
 /// Отправленный нами перевод — для истории на экране.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sent {
+    /// Пусто, пока перевод «под вопросом».
     pub txid: String,
     pub to_label: String,
     pub to: String,
     pub zats: u64,
     pub memo: String,
     pub at: u64,
+    /// Настоящая комиссия сети, если кошелёк её назвал.
+    #[serde(default)]
+    pub fee: Option<u64>,
+    /// Кошелёк сорвался после команды «отправить»: неизвестно, ушёл ли перевод.
+    #[serde(default)]
+    pub unknown: bool,
 }
 
 pub fn now() -> u64 {
@@ -371,6 +389,9 @@ impl Store {
     pub fn push_sent(&self, s: Sent) -> Result<()> {
         let mut all = self.sent()?;
         all.push(s);
+        self.write("sent.json", &all)
+    }
+    pub fn save_sent(&self, all: &[Sent]) -> Result<()> {
         self.write("sent.json", &all)
     }
 
