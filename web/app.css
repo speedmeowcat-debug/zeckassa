@@ -354,3 +354,7 @@ button.tr:hover { background: #fcfbf9; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: .01s !important; }
 }
+
+/* текстовая кнопка внутри строки таблицы */
+.link { border: 0; background: none; padding: 0; color: var(--text-2); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.link:hover { color: var(--text); }

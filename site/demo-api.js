@@ -153,9 +153,15 @@ function stem(word) {
   }
   return w;
 }
+// «Али», «Аня»: окончание не отрезать — только точное совпадение, иначе «Али» станет «Алия»
+function tooShortToStem(w) {
+  w = w.toLowerCase();
+  return ENDINGS.some((e) => w.endsWith(e) && Array.from(w.slice(0, w.length - e.length)).length < 3) && stem(w) === w;
+}
 function sameWord(a, b) {
   a = a.toLowerCase(); b = b.toLowerCase();
   if (a === b) return true;
+  if (tooShortToStem(a) || tooShortToStem(b)) return false;
   // основы совпадают целиком: «Машхуру» — не «Маша», «Айдарбеку» — не «Айдар»
   const sa = stem(a), sb = stem(b);
   return Array.from(sa).length >= 3 && sa === sb;
@@ -167,12 +173,14 @@ const negated = (ws) => ws.some((w) => NEGATIONS.includes(clean(w).toLowerCase()
 // «1 500 тг», «30 000 ₸» → «1500», «30000»
 function joinDigitGroups(text) {
   const out = [];
+  let open = false; // «1 500» ещё может продолжиться: «000»
   for (const w of words(text)) {
     const d = (w.match(/^[0-9]*/) || [""])[0].length;
     const group = d === 3 && !/[0-9.,]/.test(w.slice(3));
     const prev = out[out.length - 1];
-    if (prev !== undefined && group && /^[0-9]+$/.test(prev) && (prev.length <= 3 || prev.length % 4 === 3)) { out[out.length - 1] = prev + w; continue; }
+    if (prev !== undefined && group && (open || /^[0-9]{1,3}$/.test(prev))) { out[out.length - 1] = prev + w; open = d === w.length; continue; }
     out.push(w);
+    open = false;
   }
   return out;
 }
@@ -184,14 +192,20 @@ function hasCurrency(ws, i) {
 }
 
 // Какое число — сумма: с валютой, потом после «на», иначе единственное до «за». Иначе переспросить.
-function pickAmount(ws) {
+function pickAmount(ws, action) {
   const noteAt = ws.findIndex((w) => ["за", "for"].includes(clean(w).toLowerCase()));
-  const nums = [];
-  ws.forEach((w, i) => { if (noteAt >= 0 && i >= noteAt) return; const a = amountIn(w); if (a) nums.push({ ...a, i }); });
-  if (!nums.length) bail("не вижу сумму: напиши её цифрами, например 0.05");
-  const cur = nums.filter((n) => hasCurrency(ws, n.i));
+  const all = [];
+  ws.forEach((w, i) => { const a = amountIn(w); if (a) all.push({ ...a, i }); });
+  const cur = all.filter((n) => hasCurrency(ws, n.i));
   if (cur.length === 1) return cur[0];
   if (cur.length > 1) bail("во фразе несколько сумм: оставь одну");
+  const nums = all.filter((n) => noteAt < 0 || n.i < noteAt);
+  if (!nums.length) bail("не вижу сумму: напиши её цифрами, например 0.05 или 1500 тг");
+  // в счёте число без валюты прямо перед словом («на 2 латте») — количество, а не сумма
+  if (action === "invoice" && nums.length === 1) {
+    const next = ws[nums[0].i + 1] !== undefined ? clean(ws[nums[0].i + 1]).toLowerCase() : "";
+    if (/^\p{L}/u.test(next) && !["за", "for"].includes(next)) bail("не понял, «" + ws[nums[0].i] + "» — это сумма или количество? Добавь валюту: например 0.01 ZEC или 3000 тг");
+  }
   const na = nums.filter((n) => n.i > 0 && ["на", "on"].includes(clean(ws[n.i - 1]).toLowerCase()));
   if (na.length === 1) return na[0];
   if (nums.length === 1) return nums[0];
@@ -209,7 +223,8 @@ function rules(text, contacts) {
   const action = classify(text);
   if (!action) bail("не понял, это счёт или перевод. Начни с «выстави счёт…» или «скинь…»");
   if (negated(ws)) bail("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
-  const found = pickAmount(ws);
+  if (ws.some((w) => /^[^\p{L}\p{N}\-−–]*[-−–][0-9]/u.test(w))) bail("сумма не может быть отрицательной");
+  const found = pickAmount(ws, action);
   const amountIdx = found.i;
   const kzt = tengeAmount(ws, amountIdx, found.text);
   const zats = kzt !== null ? 0 : found.zats;
@@ -219,8 +234,11 @@ function rules(text, contacts) {
     return NOTE_MARKERS.includes(lw) && i !== amountIdx && !(lw === "на" && i + 1 === amountIdx);
   });
   if (noteStart >= 0 && !(noteStart > amountIdx || clean(ws[noteStart]).toLowerCase() !== "на")) noteStart = -1;
-  const note = noteStart < 0 ? "" : ws.slice(noteStart + 1).map(clean)
-    .filter((w) => w !== "" && !amountIn(w) && !isCurrency(w.toLowerCase())).join(" ");
+  // сумму и валюту из заметки убираем, количество («2 латте») оставляем
+  const noteWords = noteStart < 0 ? [] : ws.map((w, j) => [w, j]).slice(noteStart + 1)
+    .filter(([w, j]) => j !== amountIdx && !isCurrency(clean(w).toLowerCase())).map(([w]) => clean(w)).filter((w) => w !== "");
+  while (noteWords.length && ["на", "on"].includes(noteWords[noteWords.length - 1].toLowerCase())) noteWords.pop();
+  const note = noteWords.join(" ");
 
   let recipient = null;
   if (action === "pay") {

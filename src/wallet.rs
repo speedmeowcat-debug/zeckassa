@@ -56,6 +56,16 @@ impl std::fmt::Display for SendUnknown {
 }
 impl std::error::Error for SendUnknown {}
 
+/// Кошелёк сам ответил ошибкой на команду: он её не выполнил.
+#[derive(Debug)]
+pub struct WalletRefused(pub String);
+impl std::fmt::Display for WalletRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl std::error::Error for WalletRefused {}
+
 pub trait Wallet: Send {
     /// "demo" или "zingo".
     fn kind(&self) -> &'static str;
@@ -275,7 +285,7 @@ impl Zingo {
                 // stderr: отчёт синхронизации и прочее — мимо ответа; ошибка команды — ответ
                 Ok((false, l)) => {
                     if reply.buf.is_empty() && is_command_error(&l) {
-                        return Err(anyhow!("zingo-cli {}: {}", line.split_whitespace().next().unwrap_or(""), l.trim()));
+                        return Err(anyhow::Error::new(WalletRefused(format!("zingo-cli {}: {}", line.split_whitespace().next().unwrap_or(""), l.trim()))));
                     }
                     log_stderr(&l);
                     reply.noise.push(l);
@@ -287,7 +297,7 @@ impl Zingo {
                         reply = Reply::default();
                     }
                     Feed::Done(text) => return Ok(text),
-                    Feed::Error(e) => bail!("zingo-cli {line}: {e}"),
+                    Feed::Error(e) => return Err(anyhow::Error::new(WalletRefused(format!("zingo-cli {line}: {e}")))),
                 },
                 Err(RecvTimeoutError::Timeout) => {
                     // Ответ потерян: этот zingo-cli больше не в такт с кассой, запускаем новый.
@@ -527,8 +537,20 @@ impl Wallet for Zingo {
             bail!("кошелёк просит комиссию {} ZEC — больше обычного, перевод отменён", crate::amount::fmt_zec(fee));
         }
         let unknown = |e: String| anyhow::Error::new(SendUnknown(e));
-        let reply = self.cmd("confirm").map_err(|e| unknown(e.to_string()))?;
+        // Кошелёк явно отказал (ошибка сети при отправке, нехватка денег) — перевод не ушёл.
+        // «Под вопросом» только обрыв: zingo-cli упал или замолчал.
+        let reply = match self.cmd("confirm") {
+            Ok(r) => r,
+            Err(e) if e.downcast_ref::<WalletRefused>().is_some() => {
+                let _ = self.cmd("decline");
+                bail!("кошелёк отказал, перевод не ушёл: {e}")
+            }
+            Err(e) => return Err(unknown(e.to_string())),
+        };
         let v = first_json(&reply).map_err(|e| unknown(e.to_string()))?;
+        if let Some(err) = v["error"].as_str() {
+            bail!("кошелёк отказал, перевод не ушёл: {err}");
+        }
         let txid = v["txids"]
             .as_array()
             .and_then(|a| a.first())

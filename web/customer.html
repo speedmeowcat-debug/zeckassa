@@ -31,6 +31,7 @@
   .qr img.ready { opacity: 1; transform: none; }
   .hint { margin: 20px 0 0; font-size: 17px; font-weight: 500; }
   .note { margin: 4px auto 0; color: var(--text-3); font-size: 14px; max-width: 34ch; }
+  .demo-mark { display: inline-block; margin: 0 auto 12px; padding: 4px 12px; border-radius: 999px; background: #f6efe2; color: #8a5a12; font-size: 13px; font-weight: 500; }
   .wait { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 6px 12px; border-radius: 999px; background: #fdf3dc; color: var(--accent-ink); font-size: 14px; font-weight: 500; }
   .wait i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .done { display: none; }
@@ -75,6 +76,7 @@
 <div class="wrap">
   <div class="card" id="card">
     <div class="front" id="front">
+      <p class="demo-mark" id="demoMark" hidden>Демо: имитация, настоящие ZEC не переводятся</p>
       <p class="desc" id="desc"></p>
       <p class="sum" id="sum"></p>
       <p class="sub" id="sub"></p>
@@ -106,6 +108,7 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".back-btn")) return;
   if (window.opener && !window.opener.closed) { e.preventDefault(); window.close(); }
 });
+fetch("/api/status").then((r) => r.json()).then((s) => { $("#demoMark").hidden = s.wallet !== "demo"; }).catch(() => {});
 let rate = 0;
 fetch("/api/menu").then((r) => r.json()).then((m) => { rate = (m.rate && m.rate.kzt_per_zec) || 0; }).catch(() => {});
 const approx = (zec) => (rate ? "≈ " + fmtKzt(Number(zec) * rate) : "");

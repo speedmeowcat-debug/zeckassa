@@ -262,6 +262,8 @@ pub struct SentView {
     pub fee: Option<String>,
     /// Неизвестно, ушёл ли перевод: касса ищет его в истории кошелька.
     pub unknown: bool,
+    /// Номер записи в истории переводов.
+    pub key: usize,
 }
 
 const DRAFT_TTL: u64 = 180;
@@ -476,6 +478,10 @@ impl Agent {
 
     /// Понять фразу: сначала модель (если есть), при любой её ошибке — правила.
     pub fn understand(&self, text: &str, use_llm: bool) -> Result<(Intent, Option<String>)> {
+        // «Не отправляй…» — ничего не делаем, даже если модель поняла бы фразу иначе.
+        if intent::negated_text(text) {
+            bail!("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
+        }
         let names: Vec<String> = self.store.contacts()?.into_keys().collect();
         // Сумму в тенге всегда пересчитывает касса по курсу, модель тут не нужна.
         if let Ok(i) = intent::rules(text, &names) {
@@ -711,11 +717,12 @@ impl Agent {
                 .then(|| format!("https://testnet.zcashexplorer.app/transactions/{}", s.txid)),
             fee: s.fee.map(fmt_zec),
             unknown: s.unknown,
+            key: 0,
         }
     }
 
     pub fn sent(&self) -> Result<Vec<SentView>> {
-        let mut v: Vec<SentView> = self.store.sent()?.iter().map(|s| self.sent_view(s)).collect();
+        let mut v: Vec<SentView> = self.store.sent()?.iter().enumerate().map(|(k, s)| SentView { key: k, ..self.sent_view(s) }).collect();
         v.reverse();
         Ok(v)
     }
@@ -839,6 +846,22 @@ impl Agent {
             }
         }
         self.store.save_sent(&all)
+    }
+
+    /// Кассир уверен, что перевод «под вопросом» не ушёл (в кошельке его нет).
+    /// Последний раз ищем его в истории кошелька: нашёлся — остаётся в списке как отправленный.
+    pub fn forget_unknown(&self, key: usize) -> Result<Vec<SentView>> {
+        self.settle_unknown_sends()?;
+        let mut all = self.store.sent()?;
+        match all.get(key) {
+            Some(s) if s.unknown => {
+                all.remove(key);
+                self.store.save_sent(&all)?;
+            }
+            Some(_) => bail!("этот перевод уже найден в кошельке: он ушёл"),
+            None => bail!("нет такого перевода"),
+        }
+        self.sent()
     }
 
     pub fn contacts(&self) -> Result<Vec<(String, String)>> {
@@ -1102,6 +1125,61 @@ pub mod tests {
         assert_eq!((s.len(), s[0].unknown, s[0].fee.as_deref()), (1, false, Some("0.00002")));
         assert_eq!(s[0].txid, seen.lock().unwrap()[0].txid);
         let Outcome::Pay { draft, .. } = a.ask("скинь 0.1 Маше за обед").unwrap() else { panic!() };
+        assert!(!draft.blocked);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Модель на локальном порту, которая на любую фразу отвечает «перевести 0.1 Маше».
+    fn yes_man_llm() -> crate::llm::Llm {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = [0u8; 65536];
+                let _ = c.read(&mut buf);
+                let content = r#"{"action":"pay","amount":"0.1","recipient":"Маша","note":""}"#;
+                let body = serde_json::json!({ "message": { "content": content } }).to_string();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        crate::llm::Llm { url, model: "test".into() }
+    }
+
+    #[test]
+    fn negation_wins_over_the_model() {
+        let dir = std::env::temp_dir().join(format!("zeckassa-l-{}", crate::store::new_id()));
+        let store = Store::open(&dir, "demo").unwrap();
+        let w = DemoWallet::open(&dir).unwrap();
+        let a = Agent::new(store, Box::new(w), Policy { max_zats: 50_000_000, allow_transparent: false }, Some(yes_man_llm())).unwrap();
+        // модель работает и «понимает» перевод…
+        let Outcome::Pay { understood, .. } = a.ask("скинь 0.1 Маше").unwrap() else { panic!() };
+        assert_eq!(understood.source, "модель");
+        // …но фраза с «не» не готовит перевод
+        let e = a.ask("не отправляй 0.1 Маше").unwrap_err().to_string();
+        assert!(e.contains("ничего не делаю"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refused_send_does_not_block_and_unknown_can_be_cleared() {
+        let dir = std::env::temp_dir().join(format!("zeckassa-r-{}", crate::store::new_id()));
+        let store = Store::open(&dir, "demo").unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let w = Flaky { inner: DemoWallet::open(&dir).unwrap(), sent: seen.clone() };
+        let a = Agent::new(store, Box::new(w), Policy { max_zats: 50_000_000, allow_transparent: false }, None).unwrap();
+        let Outcome::Pay { draft, .. } = a.ask("скинь 0.1 Маше").unwrap() else { panic!() };
+        assert!(a.send_draft(&draft.id).is_err());
+        // перевод нашёлся в кошельке — «Не ушёл» отказывается его удалять
+        assert!(a.forget_unknown(0).unwrap_err().to_string().contains("ушёл"));
+        // второй «под вопросом», которого в кошельке нет: кассир снимает отметку
+        let Outcome::Pay { draft, .. } = a.ask("скинь 0.1 Маше").unwrap() else { panic!() };
+        assert!(a.send_draft(&draft.id).is_err());
+        seen.lock().unwrap().pop();
+        assert!(a.sent().unwrap()[0].unknown);
+        let left = a.forget_unknown(1).unwrap();
+        assert_eq!((left.len(), left[0].unknown), (1, false));
+        let Outcome::Pay { draft, .. } = a.ask("скинь 0.1 Маше").unwrap() else { panic!() };
         assert!(!draft.blocked);
         let _ = std::fs::remove_dir_all(dir);
     }

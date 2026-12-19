@@ -183,6 +183,10 @@ pub fn router(agent: Arc<Agent>) -> Router {
         .route("/api/drafts/{id}/send", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.send_draft(&id)).await }))
         .route("/api/sent", get(|State(a): Ap| async move { blocking(&a, |a| a.sent()).await }))
         .route(
+            "/api/sent/{key}/forget",
+            post(|State(a): Ap, Path(key): Path<usize>| async move { blocking(&a, move |a| a.forget_unknown(key)).await }),
+        )
+        .route(
             "/api/contacts",
             get(|State(a): Ap| async move {
                 blocking(&a, |a| {

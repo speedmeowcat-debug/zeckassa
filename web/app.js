@@ -621,6 +621,14 @@ async function renderSent() {
     const cell = h("span", "", s.to_label + " ");
     cell.append(h("span", "badge late", "Проверяем"));
     cell.title = "Кошелёк сорвался во время отправки. Касса ищет этот перевод в истории кошелька. Не отправляй его повторно";
+    const forget = h("button", "link", "Не ушёл");
+    forget.type = "button";
+    forget.addEventListener("click", async () => {
+      if (!confirm("Касса ещё раз поищет перевод в кошельке. Если его там нет, отметка снимется и этому получателю снова можно платить. Продолжить?")) return;
+      try { await api("/api/sent/" + s.key + "/forget", {}); } catch (e) { alert(e.message); }
+      renderSent();
+    });
+    cell.append(" ", forget);
     return cell;
   };
   const what = (s) => [s.memo || "—", s.fee ? "комиссия " + s.fee : ""].filter(Boolean).join(" · ");

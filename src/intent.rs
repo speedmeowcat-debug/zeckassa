@@ -105,11 +105,19 @@ pub fn classify(text: &str) -> Option<Action> {
 }
 
 /// Грубая основа слова без падежного окончания: Айдару → айдар, кофейне → кофейн, Айдарға → айдар.
+const ENDINGS: &[&str] = &[
+    "ому", "ему", "ова", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й",
+];
+
+/// Короткое слово, у которого окончание не отрезать: «Али», «Аня». Его падежи
+/// касса не угадывает — только точное совпадение, иначе «Али» станет «Алия».
+fn too_short_to_stem(word: &str) -> bool {
+    let w = word.to_lowercase();
+    ENDINGS.iter().any(|e| w.strip_suffix(e).is_some_and(|b| b.chars().count() < 3)) && stem(&w) == w
+}
+
 pub fn stem(word: &str) -> String {
     let w = word.to_lowercase();
-    const ENDINGS: &[&str] = &[
-        "ому", "ему", "ова", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й",
-    ];
     for e in ENDINGS {
         if let Some(base) = w.strip_suffix(e) {
             if base.chars().count() >= 3 {
@@ -127,11 +135,18 @@ fn same_word(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
+    if too_short_to_stem(&a) || too_short_to_stem(&b) {
+        return false;
+    }
     let (sa, sb) = (stem(&a), stem(&b));
     sa.chars().count() >= 3 && sa == sb
 }
 
 /// Отрицание: «не отправляй», «don't send», «жіберме» — ничего не делаем.
+pub fn negated_text(text: &str) -> bool {
+    negated(&text.split_whitespace().collect::<Vec<_>>())
+}
+
 fn negated(words: &[&str]) -> bool {
     words.iter().any(|w| {
         let w = clean(w).to_lowercase().replace('’', "'");
@@ -142,18 +157,23 @@ fn negated(words: &[&str]) -> bool {
 /// Число, записанное с пробелами между разрядами: «1 500 тг», «30 000 ₸» → «1500», «30000».
 fn join_digit_groups(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
+    // склеенное число ещё может продолжиться: «1 500» + «000»
+    let mut open = false;
     for w in text.split_whitespace() {
         let digits = w.chars().take_while(|c| c.is_ascii_digit()).count();
+        let only_digits = digits == w.chars().count();
         let group = digits == 3 && w[digits..].chars().all(|c| !c.is_ascii_digit() && c != '.' && c != ',');
         if let Some(prev) = out.last_mut() {
             let pd = prev.chars().take_while(|c| c.is_ascii_digit()).count();
-            let prev_is_number = pd > 0 && pd == prev.chars().count() && (pd <= 3 || prev.len() % 4 == 3);
-            if group && prev_is_number {
+            let starts_number = pd > 0 && pd == prev.chars().count() && pd <= 3;
+            if group && (open || starts_number) {
                 prev.push_str(w);
+                open = only_digits;
                 continue;
             }
         }
         out.push(w.to_string());
+        open = false;
     }
     out
 }
@@ -178,7 +198,13 @@ pub fn rules(text: &str, contacts: &[String]) -> Result<Intent> {
     if negated(&words) {
         bail!("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
     }
-    let (amount, zats, amount_idx) = pick_amount(&words)?;
+    if words.iter().any(|w| {
+        let mut c = w.trim_start_matches(|c: char| !c.is_alphanumeric() && !"-−–".contains(c)).chars();
+        matches!(c.next(), Some('-' | '−' | '–')) && c.next().is_some_and(|d| d.is_ascii_digit())
+    }) {
+        bail!("сумма не может быть отрицательной");
+    }
+    let (amount, zats, amount_idx) = pick_amount(&words, action)?;
     let kzt = tenge_amount(&words, amount_idx, &amount)?;
     let zats = if kzt.is_some() { 0 } else { zats };
 
@@ -189,12 +215,21 @@ pub fn rules(text: &str, contacts: &[String]) -> Result<Intent> {
     });
     let note_start = note_start.filter(|&i| i > amount_idx || clean(words[i]).to_lowercase() != "на");
     let note: String = match note_start {
-        Some(i) => words[i + 1..]
-            .iter()
-            .map(|w| clean(w))
-            .filter(|w| !w.is_empty() && amount_in(w).is_none() && !is_currency(&w.to_lowercase()))
-            .collect::<Vec<_>>()
-            .join(" "),
+        Some(i) => {
+            // сумму и валюту из заметки убираем, количество («2 латте») оставляем
+            let mut note: Vec<&str> = words
+                .iter()
+                .enumerate()
+                .skip(i + 1)
+                .filter(|(j, w)| *j != amount_idx && !is_currency(&clean(w).to_lowercase()))
+                .map(|(_, w)| clean(w))
+                .filter(|w| !w.is_empty())
+                .collect();
+            while note.last().is_some_and(|w| ["на", "on"].contains(&w.to_lowercase().as_str())) {
+                note.pop();
+            }
+            note.join(" ")
+        }
         None => String::new(),
     };
 
@@ -244,23 +279,28 @@ fn has_currency(words: &[&str], i: usize) -> bool {
 /// Какое число во фразе — сумма. Сначала число с валютой, потом число после «на»,
 /// иначе единственное число до «за». Иначе спрашиваем, а не угадываем:
 /// в «2 латте на 3000 тг» сумма — 3000 тг, а не 2 ZEC.
-fn pick_amount(words: &[&str]) -> Result<(String, u64, usize)> {
+fn pick_amount(words: &[&str], action: Action) -> Result<(String, u64, usize)> {
     let note_at = words.iter().position(|w| ["за", "for"].contains(&clean(w).to_lowercase().as_str()));
-    let nums: Vec<(String, u64, usize)> = words
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| note_at.is_none_or(|n| *i < n))
-        .filter_map(|(i, w)| amount_in(w).map(|(a, z)| (a, z, i)))
-        .collect();
-    if nums.is_empty() {
-        bail!("не вижу сумму: напиши её цифрами, например 0.05");
-    }
-    let with_currency: Vec<_> = nums.iter().filter(|(_, _, i)| has_currency(words, *i)).collect();
+    let all: Vec<(String, u64, usize)> = words.iter().enumerate().filter_map(|(i, w)| amount_in(w).map(|(a, z)| (a, z, i))).collect();
+    let with_currency: Vec<_> = all.iter().filter(|(_, _, i)| has_currency(words, *i)).collect();
     if with_currency.len() == 1 {
         return Ok(with_currency[0].clone());
     }
     if with_currency.len() > 1 {
         bail!("во фразе несколько сумм: оставь одну");
+    }
+    let nums: Vec<(String, u64, usize)> = all.into_iter().filter(|(_, _, i)| note_at.is_none_or(|n| *i < n)).collect();
+    if nums.is_empty() {
+        bail!("не вижу сумму: напиши её цифрами, например 0.05 или 1500 тг");
+    }
+    // В счёте число без валюты прямо перед словом («на 2 латте») — количество, а не сумма.
+    if action == Action::Invoice {
+        if let [(_, _, i)] = nums.as_slice() {
+            let next = words.get(i + 1).map(|w| clean(w).to_lowercase()).unwrap_or_default();
+            if next.chars().next().is_some_and(|c| c.is_alphabetic()) && !["за", "for"].contains(&next.as_str()) {
+                bail!("не понял, «{}» — это сумма или количество? Добавь валюту: например 0.01 ZEC или 3000 тг", words[*i]);
+            }
+        }
     }
     let after_na: Vec<_> = nums
         .iter()
@@ -344,6 +384,32 @@ mod tests {
         for p in ["не отправляй 0.1 Маше", "Не надо переводить 0.1 Айдару", "don't send 0.1 to Маша", "Айдарға 0.1 жіберме"] {
             assert!(rules(p, &c).is_err(), "{p}");
         }
+    }
+
+    #[test]
+    fn found_by_second_review() {
+        let c = contacts();
+        // миллионы
+        assert_eq!(rules("счёт на 1 500 000 тг", &c).unwrap().kzt, Some(1_500_000));
+        assert_eq!(rules("счёт на 2 000 000 тенге за машину", &c).unwrap().kzt, Some(2_000_000));
+        assert_eq!(join_digit_groups("1 500 000 тг 2 латте"), ["1500000", "тг", "2", "латте"]);
+        assert_eq!(join_digit_groups("1500 000"), ["1500", "000"], "1500 — уже не начало числа с разрядами");
+        // сумма с валютой после «за»; количество остаётся в заметке
+        let i = rules("счёт за 2 латте на 3000 тг", &c).unwrap();
+        assert_eq!((i.kzt, i.note.as_str()), (Some(3000), "2 латте"));
+        assert_eq!(rules("скинь 0.1 Айдару за 2 кофе", &c).unwrap().note, "2 кофе");
+        // количество — не сумма; отрицательная сумма — ошибка
+        assert!(rules("счёт на 2 латте", &c).is_err());
+        assert_eq!(rules("счёт на 2 за латте", &c).unwrap().zats, 200_000_000);
+        for p in ["счёт на -5", "скинь −0.1 Маше", "скинь Маше -1 zec"] {
+            assert!(rules(p, &c).unwrap_err().to_string().contains("отрицательной"), "{p}");
+        }
+        // короткое имя: «Али» — не «Алия»
+        let c2 = vec!["Алия".to_string()];
+        assert_eq!(rules("скинь 0.1 Али", &c2).unwrap().recipient.as_deref(), Some("Али"));
+        assert_eq!(rules("скинь 0.1 Алие", &c2).unwrap().recipient.as_deref(), Some("Алия"));
+        assert!(!name_in_text("Али", "Алия") && !name_in_text("Алия", "Али"));
+        assert!(negated_text("не отправляй 0.1 Маше"));
     }
 
     fn contacts() -> Vec<String> {
