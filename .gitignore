@@ -3,3 +3,4 @@ zeckassa-data/
 .zingo-cli/
 *.log
 dist/
+/zeckassa-demo/

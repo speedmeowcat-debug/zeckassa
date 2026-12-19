@@ -12,7 +12,12 @@ const ZAT = 100000000;
 const FEE = 10000;
 const MAX_ZATS = 50000000; // лимит 0.5 ZEC, как --max по умолчанию
 const DRAFT_TTL = 180;
-const DEFAULT_RATE = 300000;
+// Как в src/agent.rs: курс для новой суммы не старше минуты; без рынка годится курс до 5 минут;
+// подтвердить сумму можно 90 секунд; сумма счёта в тенге действует 5 минут; оплата
+// в пределах 2 минут после срока не считается поздней.
+const DEMO_RATE = 300000;
+const DEMO_SOURCE = "демо-курс";
+const RATE_FRESH = 60, RATE_MAX_AGE = 300, QUOTE_TTL = 90, INVOICE_TTL = 300, GRACE = 120;
 const STATE_KEY = "zeckassa-demo-state";
 
 const DEMO_ADDRESS =
@@ -209,7 +214,9 @@ function rules(text, contacts) {
 
 // ------------------------------------------------------------------ счета (store.rs)
 
-const now = () => Math.floor(Date.now() / 1000);
+// Сдвиг часов демо, чтобы показать истечение срока без ожидания: zeckassaDemo.later(300).
+let skew = Number(sessionStorage.getItem("zeckassa-demo-skew")) || 0;
+const now = () => Math.floor(Date.now() / 1000) + skew;
 function newId() {
   const ABC = "23456789abcdefghjkmnpqrstuvwxyz";
   const r = crypto.getRandomValues(new Uint8Array(6));
@@ -220,10 +227,24 @@ function fakeTxid() {
 }
 const utf8 = (s) => new TextEncoder().encode(s);
 
+function ensureQuotes(inv) {
+  if (!inv.quotes || !inv.quotes.length) {
+    inv.quotes = [{ v: 1, zats: inv.zats, kzt: inv.kzt, rate: inv.rate, rate_at: null, issued: inv.created, expires: null }];
+    inv.version = 1;
+    inv.payments = inv.payments || [];
+  }
+}
+const quoteOf = (inv, v) => inv.quotes.find((q) => q.v === v);
+const active = (inv) => quoteOf(inv, inv.version);
+const tag = (inv) => (inv.version <= 1 ? "INV:" + inv.id : "INV:" + inv.id + "-" + inv.version);
 function memo(inv) {
-  let m = Array.from("INV:" + inv.id + " " + inv.description);
+  let m = Array.from(tag(inv) + " " + inv.description);
   while (utf8(m.join("")).length > 512) m.pop();
   return m.join("").trimEnd();
+}
+function statusAt(inv, t) {
+  const e = active(inv) && active(inv).expires;
+  return inv.status === "open" && e && t > e ? "expired" : inv.status;
 }
 function b64url(bytes) {
   let bin = "";
@@ -238,40 +259,89 @@ function pct(s) {
 }
 const uri = (inv) => "zcash:" + inv.address + "?amount=" + fmtZec(inv.zats) + "&memo=" + b64url(utf8(memo(inv))) + "&message=" + pct(inv.description);
 
-function hasTag(m, id) {
-  m = m.toLowerCase();
-  const needle = "inv:" + id.toLowerCase();
-  let i = m.indexOf(needle);
-  while (i >= 0) {
-    const before = i === 0 ? "" : m[i - 1];
-    const after = m[i + needle.length] || "";
-    if ((!before || !isAlnum(before)) && (!after || !isAlnum(after))) return true;
-    i = m.indexOf(needle, i + 1);
+// Метка INV:<номер> или INV:<номер>-<версия>; первая метка в заметке — единственная.
+function parseTag(memoText) {
+  const m = memoText.toLowerCase();
+  let i = m.indexOf("inv:");
+  for (; i >= 0; i = m.indexOf("inv:", i + 1)) {
+    if (i > 0 && isAlnum(m[i - 1])) continue;
+    const rest = m.slice(i + 4);
+    const id = (rest.match(/^[a-z0-9]+/) || [""])[0];
+    if (!id) continue;
+    let tail = rest.slice(id.length), v = 1;
+    if (tail[0] === "-") {
+      const d = (tail.slice(1).match(/^[0-9]+/) || [""])[0];
+      if (!d || Number(d) < 1) continue;
+      v = Number(d);
+      tail = tail.slice(1 + d.length);
+    }
+    if (tail && isAlnum(tail[0])) continue;
+    return [id, v];
   }
-  return false;
+  return null;
+}
+
+// Каждая версия — отдельное предложение на полную сумму. Оплачен счёт той версией, что первой
+// набрала свою сумму; остальное — переплата к возврату. Повтор txid не засчитывается.
+function settle(inv, t) {
+  const wasPaid = inv.status === "paid";
+  const ps = inv.payments;
+  inv.paid_zats = ps.reduce((s, p) => s + p.zats, 0);
+  inv.txids = ps.map((p) => p.txid);
+  inv.confirmed = ps.length > 0 && ps.every((p) => p.confirmed);
+  const sums = {};
+  let done = null;
+  for (const p of [...ps].sort((a, b) => a.seen - b.seen)) {
+    const v = quoteOf(inv, p.v) ? p.v : inv.version;
+    sums[v] = (sums[v] || 0) + p.zats;
+    if (!done && sums[v] >= quoteOf(inv, v).zats) done = [v, p.seen];
+  }
+  if (done) {
+    const q = quoteOf(inv, done[0]);
+    inv.status = "paid";
+    inv.paid_version = done[0];
+    inv.extra_zats = inv.paid_zats - q.zats;
+    inv.late = !!(q.expires && done[1] > q.expires + GRACE);
+    if (!wasPaid) inv.paid_at = t;
+  } else if (ps.length) inv.status = "partial";
+  else inv.status = inv.cancelled ? "cancelled" : "open";
+  if (inv.status === "open" && active(inv).expires && t > active(inv).expires) inv.status = "expired";
+  return inv.status === "paid" && !wasPaid;
 }
 
 function reconcile(invoices, incoming) {
-  const newly = [];
+  const t = now(), used = new Set(), byId = {}, newly = [];
+  for (const x of incoming) {
+    const tg = parseTag(x.memo);
+    if (!tg || used.has(x.txid)) continue;
+    used.add(x.txid);
+    (byId[tg[0]] = byId[tg[0]] || []).push([x, tg[1]]);
+  }
   for (const inv of invoices) {
-    const seen = new Set();
-    const hits = incoming.filter((t) => hasTag(t.memo, inv.id) && !seen.has(t.txid) && seen.add(t.txid));
-    if (!hits.length) continue;
-    const wasPaid = inv.status === "paid";
-    inv.paid_zats = hits.reduce((s, t) => s + t.zats, 0);
-    inv.txids = hits.map((t) => t.txid);
-    inv.confirmed = hits.every((t) => t.confirmed);
-    inv.status = inv.paid_zats >= inv.zats ? "paid" : "partial";
-    if (inv.status === "paid" && !wasPaid) { inv.paid_at = now(); newly.push(inv.id); }
+    ensureQuotes(inv);
+    for (const [x, v] of byId[inv.id.toLowerCase()] || []) {
+      const p = inv.payments.find((p) => p.txid === x.txid);
+      if (p) p.confirmed = x.confirmed;
+      else inv.payments.push({ txid: x.txid, zats: x.zats, v, seen: t, confirmed: x.confirmed });
+    }
+    if (settle(inv, t)) newly.push(inv.id);
   }
   return newly;
 }
 
-const invoiceView = (i) => ({
-  id: i.id, amount: fmtZec(i.zats), zats: i.zats, description: i.description, status: i.status,
-  paid_amount: fmtZec(i.paid_zats), confirmed: i.confirmed, txid: i.txids.length ? i.txids[i.txids.length - 1] : null,
-  uri: uri(i), created: i.created, paid_at: i.paid_at, kzt: i.kzt, rate: i.rate, items: i.items,
-});
+function invoiceView(i) {
+  ensureQuotes(i);
+  const t = now(), status = statusAt(i, t), q = active(i);
+  return {
+    id: i.id, amount: fmtZec(i.zats), zats: i.zats, description: i.description, status,
+    paid_amount: fmtZec(i.paid_zats), confirmed: i.confirmed, txid: i.txids.length ? i.txids[i.txids.length - 1] : null,
+    uri: uri(i), created: i.created, paid_at: i.paid_at, kzt: i.kzt, rate: i.rate, items: i.items,
+    version: i.version, rate_at: q.rate_at, expires: q.expires, expires_in: q.expires ? Math.max(0, q.expires - t) : null,
+    qr: status === "open" || status === "partial" ? "/api/invoices/" + i.id + "/qr.svg?v=" + i.version : null,
+    paid_version: i.paid_version || null, late: !!i.late, extra_amount: i.extra_zats > 0 ? fmtZec(i.extra_zats) : null,
+    cancelled: !!i.cancelled,
+  };
+}
 
 // ------------------------------------------------------------------ состояние
 
@@ -285,7 +355,8 @@ function freshState() {
     contacts: { ...DEMO_CONTACTS },
     invoices: [], sent: [], drafts: {},
     menu: seedMenu(),
-    rate: { kzt_per_zec: DEFAULT_RATE, updated: 0, source: "по умолчанию" },
+    rate: { kzt_per_zec: 0, updated: 0, source: "" },
+    quotes: {},
   };
 }
 
@@ -318,7 +389,7 @@ function withState(fn) {
 const contactNames = (st) => Object.keys(st.contacts).sort();
 
 function priced(st, i) {
-  if (i.kzt !== null) { i.zats = kztToZats(i.kzt, st.rate.kzt_per_zec); i.amount = fmtZec(i.zats); }
+  if (i.kzt !== null) { i.zats = kztToZats(i.kzt, marketRate(st).kzt_per_zec); i.amount = fmtZec(i.zats); }
   return i;
 }
 
@@ -330,19 +401,80 @@ function understand(st, text) {
   return rules(text, contactNames(st));
 }
 
-function newInvoice(st, zats, description, kzt, items) {
+// Курс для новой суммы: рыночный не старше минуты (его заранее подтягивает rateIfStale),
+// иначе рыночный до 5 минут; без рынка — подписанный демо-курс (в реальной кассе — отказ).
+function marketRate(st) {
+  const r = st.rate, t = now();
+  if (r.source === "CoinGecko" && r.kzt_per_zec && t - r.updated <= RATE_MAX_AGE) return r;
+  return { kzt_per_zec: DEMO_RATE, updated: t, source: DEMO_SOURCE };
+}
+
+function newInvoice(st, description, q, items) {
   description = description.trim() || "оплата";
   if (Array.from(description).length > 80) bail("описание слишком длинное (до 80 символов)");
+  const t = now();
+  q = { ...q, v: 1, issued: t };
   const inv = {
-    id: newId(), zats, description, address: st.wallet.address, created: now(), status: "open", paid_zats: 0,
-    txids: [], confirmed: false, paid_at: null, kzt: kzt ? kzt[0] : null, rate: kzt ? kzt[1] : null, items: items || [],
+    id: newId(), zats: q.zats, description, address: st.wallet.address, created: t, status: "open", paid_zats: 0,
+    txids: [], confirmed: false, paid_at: null, kzt: q.kzt, rate: q.rate, items: items || [],
+    version: 1, quotes: [q], payments: [], cancelled: false, paid_version: null, late: false, extra_zats: 0,
   };
   st.invoices.push(inv);
-  return invoiceView(inv);
+  return inv;
 }
-function invoiceKzt(st, kzt, description, items) {
-  const rate = st.rate.kzt_per_zec;
-  return newInvoice(st, kztToZats(kzt, rate), description, [kzt, rate], items);
+// Счёт в ZEC: без курса и без срока.
+function invoiceZec(st, zats, description) {
+  if (!zats) bail("сумма должна быть больше нуля");
+  return invoiceView(newInvoice(st, description, { zats, kzt: null, rate: null, rate_at: null, expires: null }, []));
+}
+
+function newQuote(st, kzt, description, items, invoice) {
+  const rate = marketRate(st), t = now();
+  const p = { id: newId(), kzt, description, items, invoice, rate, zats: kztToZats(kzt, rate.kzt_per_zec), confirm_by: t + QUOTE_TTL };
+  st.quotes = st.quotes || {};
+  for (const [k, v] of Object.entries(st.quotes)) if (v.confirm_by + QUOTE_TTL <= t) delete st.quotes[k];
+  st.quotes[p.id] = p;
+  const prev = invoice ? findInvoice(st, invoice).zats : null;
+  return {
+    id: p.id, kzt, description, kzt_per_zec: rate.kzt_per_zec, rate_source: rate.source, rate_at: rate.updated,
+    rate_age: Math.max(0, t - rate.updated), demo_rate: rate.source !== "CoinGecko", zats: p.zats, amount: fmtZec(p.zats),
+    confirm_in: QUOTE_TTL, invoice_ttl: INVOICE_TTL, invoice: invoice || null, previous_amount: prev === null ? null : fmtZec(prev),
+  };
+}
+
+// Кассир подтвердил. Котировка устарела — сумма не подменяется, а приходит новая на подтверждение.
+function confirm(st, quoteId, invoice) {
+  const p = (st.quotes || {})[quoteId] || bail("котировка устарела, нажми «Перейти к оплате» ещё раз", 409);
+  delete st.quotes[quoteId];
+  if ((p.invoice || null) !== (invoice || null)) bail("котировка относится к другому счёту", 409);
+  const t = now();
+  if (t > p.confirm_by) return { type: "stale", quote: newQuote(st, p.kzt, p.description, p.items, p.invoice) };
+  const q = { zats: p.zats, kzt: p.kzt, rate: p.rate.kzt_per_zec, rate_at: p.rate.updated, issued: t, expires: t + INVOICE_TTL };
+  if (!p.invoice) return { type: "invoice", invoice: invoiceView(newInvoice(st, p.description, q, p.items)) };
+  poll(st); // вдруг по старому QR уже пришли деньги
+  const inv = findInvoice(st, p.invoice);
+  ensureQuotes(inv);
+  if (statusAt(inv, t) !== "expired") bail("обновить можно только истёкший счёт, по которому ещё не пришли деньги");
+  q.v = Math.max(...inv.quotes.map((x) => x.v)) + 1;
+  inv.quotes.push(q);
+  Object.assign(inv, { version: q.v, zats: q.zats, kzt: q.kzt, rate: q.rate, status: "open" });
+  return { type: "invoice", invoice: invoiceView(inv) };
+}
+
+function orderLines(st, items) {
+  const lines = [];
+  for (const it of items || []) {
+    const qty = Number(it.qty);
+    if (!Number.isInteger(qty) || qty === 0 || qty > 99) bail("количество от 1 до 99");
+    const p = st.menu.find((p) => p.id === it.id) || bail("этого товара уже нет в меню");
+    lines.push({ name: p.name, qty, kzt: p.kzt });
+  }
+  if (!lines.length) bail("заказ пустой: выбери что-нибудь из меню");
+  return lines;
+}
+function describe(lines) {
+  const d = lines.map((l) => (l.qty > 1 ? l.name + " ×" + l.qty : l.name)).join(", ");
+  return Array.from(d).length > 80 ? Array.from(d).slice(0, 78).join("") + "…" : d;
 }
 
 function resolve(st, recipient) {
@@ -389,7 +521,7 @@ function activity(st) {
   for (const i of st.invoices) {
     const amount = fmtZec(i.zats);
     events.push({ kind: "created", at: i.created, title: i.description, amount, invoice: i.id });
-    if (i.status === "paid" && i.paid_at) events.push({ kind: "paid", at: i.paid_at, title: i.description, amount, invoice: i.id });
+    if (i.status === "paid" && i.paid_at) events.push({ kind: "paid", at: i.paid_at, title: i.description, amount: fmtZec(i.paid_zats), invoice: i.id });
   }
   for (const s of st.sent) events.push({ kind: "sent", at: s.at, title: s.to_label, amount: fmtZec(s.zats), invoice: null });
   const rank = (e) => (e.kind === "created" ? 1 : 0);
@@ -399,13 +531,15 @@ function activity(st) {
     today_in: fmtZec(paidToday.reduce((s, i) => s + i.paid_zats, 0)),
     today_in_kzt: paidToday.reduce((s, i) => s + (i.kzt || 0), 0),
     today_paid: paidToday.length,
-    open: st.invoices.filter((i) => i.status === "open" || i.status === "partial").length,
+    open: st.invoices.filter((i) => ["open", "partial", "expired"].includes(statusAt(i, now()))).length,
     sent_today: fmtZec(st.sent.filter((s) => day(s.at) === today).reduce((s, x) => s + x.zats, 0)),
     events: events.slice(0, 40),
   };
 }
 
-function menuView(st) { return { products: st.menu, rate: st.rate }; }
+function menuView(st) {
+  return { products: st.menu, rate: st.rate.kzt_per_zec ? st.rate : { kzt_per_zec: DEMO_RATE, updated: 0, source: DEMO_SOURCE } };
+}
 
 function setRate(st, v, source) {
   if (!(Number.isInteger(v) && v >= 1000 && v < 1000000000)) bail("курс должен быть от 1 000 до 1 000 000 000 ₸ за 1 ZEC");
@@ -438,9 +572,10 @@ function qrSvg(text) {
 
 // ------------------------------------------------------------------ маршруты (server.rs)
 
-async function route(method, path, body) {
-  // Перед показом меню и выставлением счёта в тенге курс должен быть свежим.
-  if (path === "/api/menu" || path === "/api/checkout" || path === "/api/ask" || path === "/api/understand") await rateIfStale();
+async function route(method, path, body, query) {
+  // Новая сумма в тенге считается по курсу не старше минуты.
+  if (["/api/quote", "/api/ask", "/api/understand"].includes(path) || /\/quote$/.test(path)) await rateIfStale(RATE_FRESH);
+  if (path === "/api/menu") await rateIfStale(RATE_EVERY);
   let m;
   const get = method === "GET", post = method === "POST";
   if (get && path === "/api/status") return withState((st) => ({
@@ -451,31 +586,47 @@ async function route(method, path, body) {
   if (post && path === "/api/ask") return withState((st) => {
     const i = understand(st, String(body.text || ""));
     const understood = { action: i.action, amount: i.amount, recipient: i.recipient, note: i.note, source: i.source, kzt: i.kzt, llm_note: null };
-    if (i.action === "invoice") {
-      const invoice = i.kzt !== null ? invoiceKzt(st, i.kzt, i.note, []) : newInvoice(st, i.zats, i.note, null, []);
-      return { type: "invoice", invoice, understood };
-    }
+    if (i.action === "invoice" && i.kzt !== null) return { type: "quote", quote: newQuote(st, i.kzt, i.note.trim() || "оплата", [], null), understood };
+    if (i.action === "invoice") return { type: "invoice", invoice: invoiceZec(st, i.zats, i.note), understood };
     return { type: "pay", draft: draft(st, i), understood };
   });
   if (path === "/api/invoices") {
     if (get) return withState((st) => st.invoices.map(invoiceView).reverse());
-    if (post) return withState((st) => newInvoice(st, parseZec(String(body.amount || "")), String(body.description || ""), null, []));
+    if (post) return withState((st) => invoiceZec(st, parseZec(String(body.amount || "")), String(body.description || "")));
   }
+  // QR только действующей версии неистёкшего счёта
   if (get && (m = path.match(/^\/api\/invoices\/([^/]+)\/qr\.svg$/))) {
     const inv = await withState((st) => invoiceView(findInvoice(st, decodeURIComponent(m[1]))));
-    return new Response(qrSvg(inv.uri), { headers: { "content-type": "image/svg+xml" } });
+    if (inv.status === "expired") bail("срок счёта истёк: QR недействителен", 410);
+    if (!inv.qr) bail("по этому счёту QR больше не показываем", 410);
+    const v = query.get("v");
+    if (v && Number(v) !== inv.version) bail("версия QR устарела: у счёта уже версия " + inv.version, 409);
+    return new Response(qrSvg(inv.uri), { headers: { "content-type": "image/svg+xml", "cache-control": "no-store" } });
   }
+  if (post && (m = path.match(/^\/api\/invoices\/([^/]+)\/quote$/))) return withState((st) => {
+    const inv = findInvoice(st, decodeURIComponent(m[1]));
+    if (!inv.kzt) bail("счёт в ZEC не зависит от курса, его сумма не меняется");
+    ensureQuotes(inv);
+    if (statusAt(inv, now()) !== "expired") bail("обновить можно только истёкший счёт, по которому ещё не пришли деньги");
+    return newQuote(st, inv.kzt, inv.description, inv.items, inv.id);
+  });
+  if (post && (m = path.match(/^\/api\/invoices\/([^/]+)\/renew$/))) return withState((st) => confirm(st, String(body.quote_id || ""), decodeURIComponent(m[1])));
   if (get && (m = path.match(/^\/api\/invoices\/([^/]+)$/))) return withState((st) => invoiceView(findInvoice(st, decodeURIComponent(m[1]))));
   if (post && (m = path.match(/^\/api\/invoices\/([^/]+)\/cancel$/))) return withState((st) => {
     const inv = findInvoice(st, decodeURIComponent(m[1]));
     if (inv.status === "paid") bail("счёт уже оплачен — отменить нельзя");
     if (inv.status === "partial") bail("по счёту уже пришла часть денег — отменить нельзя");
     inv.status = "cancelled";
+    inv.cancelled = true;
     return invoiceView(inv);
   });
   if (post && (m = path.match(/^\/api\/invoices\/([^/]+)\/simulate$/))) return withState((st) => {
     const inv = findInvoice(st, decodeURIComponent(m[1]));
-    const left = Math.max(0, inv.zats - inv.paid_zats);
+    ensureQuotes(inv);
+    const s = statusAt(inv, now());
+    if (s === "expired") bail("срок счёта истёк: обнови его по текущему курсу");
+    if (s !== "open" && s !== "partial") return invoiceView(inv);
+    const left = Math.max(0, inv.zats - inv.payments.filter((p) => p.v === inv.version).reduce((a, p) => a + p.zats, 0));
     if (left > 0) {
       st.wallet.balance += left;
       st.wallet.incoming.push({ txid: fakeTxid(), zats: left, memo: memo(inv), confirmed: true });
@@ -527,25 +678,15 @@ async function route(method, path, body) {
     st.menu = st.menu.filter((p) => p.id !== id);
     return menuView(st);
   });
-  if (post && path === "/api/rate") return withState((st) => setRate(st, Number(body.kzt_per_zec), "вручную"));
   if (post && path === "/api/rate/refresh") {
     const v = await fetchRate();
     return withState((st) => setRate(st, v, "CoinGecko"));
   }
-  if (post && path === "/api/checkout") return withState((st) => {
-    const lines = [];
-    for (const it of body.items || []) {
-      const qty = Number(it.qty);
-      if (!Number.isInteger(qty) || qty === 0 || qty > 99) bail("количество от 1 до 99");
-      const p = st.menu.find((p) => p.id === it.id) || bail("этого товара уже нет в меню");
-      lines.push({ name: p.name, qty, kzt: p.kzt });
-    }
-    if (!lines.length) bail("заказ пустой: выбери что-нибудь из меню");
-    let desc = lines.map((l) => (l.qty > 1 ? l.name + " ×" + l.qty : l.name)).join(", ");
-    if (Array.from(desc).length > 80) desc = Array.from(desc).slice(0, 78).join("") + "…";
-    const total = lines.reduce((s, l) => s + l.kzt * l.qty, 0);
-    return invoiceKzt(st, total, desc, lines);
+  if (post && path === "/api/quote") return withState((st) => {
+    const lines = orderLines(st, body.items);
+    return newQuote(st, lines.reduce((s, l) => s + l.kzt * l.qty, 0), describe(lines), lines, null);
   });
+  if (post && path === "/api/checkout") return withState((st) => confirm(st, String(body.quote_id || ""), null));
   bail("нет такого адреса API: " + method + " " + path, 404);
 }
 
@@ -553,7 +694,7 @@ async function handle(method, url, rawBody) {
   let body = {};
   if (method === "POST" && rawBody) { try { body = JSON.parse(rawBody); } catch (_) { body = {}; } }
   try {
-    const out = await route(method, url.pathname, body);
+    const out = await route(method, url.pathname, body, url.searchParams);
     if (out instanceof Response) return out;
     return new Response(JSON.stringify(out), { headers: { "content-type": "application/json; charset=utf-8" } });
   } catch (e) {
@@ -574,11 +715,11 @@ function autoRate() {
     .finally(() => { rateJob = null; });
   return rateJob;
 }
-async function rateIfStale() {
+async function rateIfStale(maxAge) {
   let st;
   try { st = JSON.parse(localStorage.getItem(STATE_KEY) || "null"); } catch (_) { st = null; }
   const updated = st && st.rate && st.rate.source === "CoinGecko" ? st.rate.updated : 0;
-  if (now() - updated > RATE_EVERY) await autoRate();
+  if (now() - updated > maxAge) await autoRate();
 }
 
 // fetch("/api/...") → ответ демо-кассы; остальные запросы (CoinGecko) идут в сеть как обычно.
@@ -628,6 +769,7 @@ function banner() {
   reset.textContent = "Сбросить демо";
   reset.addEventListener("click", () => {
     localStorage.removeItem(STATE_KEY);
+    sessionStorage.removeItem("zeckassa-demo-skew");
     location.hash = "";
     location.reload();
   });
@@ -636,6 +778,22 @@ function banner() {
   if (slot) slot.replaceWith(bar);
   else document.body.prepend(bar);
 }
+// Для показа сценариев из консоли браузера:
+//   zeckassaDemo.later(301)        — перевести часы демо на 301 с вперёд (счёт истечёт)
+//   zeckassaDemo.payVersion(id, 1) — покупатель оплатил QR версии 1 (например, старый)
+window.zeckassaDemo = {
+  later(sec) { skew += Number(sec) || 0; sessionStorage.setItem("zeckassa-demo-skew", String(skew)); return skew; },
+  payVersion: (id, v) => withState((st) => {
+    const inv = findInvoice(st, id);
+    ensureQuotes(inv);
+    const q = quoteOf(inv, v) || bail("нет версии " + v);
+    const m = (v <= 1 ? "INV:" + inv.id : "INV:" + inv.id + "-" + v) + " " + inv.description;
+    st.wallet.balance += q.zats;
+    st.wallet.incoming.push({ txid: fakeTxid(), zats: q.zats, memo: m, confirmed: true });
+    poll(st);
+    return invoiceView(inv);
+  }),
+};
 setInterval(autoRate, RATE_EVERY * 1000);
 if (document.body) banner();
 else document.addEventListener("DOMContentLoaded", banner);

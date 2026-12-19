@@ -182,7 +182,8 @@ h2 { margin: 32px 0 12px; font-size: 18px; font-weight: 600; }
 .ticket[data-pane="empty"] .pane[data-pane="empty"],
 .ticket[data-pane="invoice"] .pane[data-pane="invoice"],
 .ticket[data-pane="draft"] .pane[data-pane="draft"],
-.ticket[data-pane="done"] .pane[data-pane="done"] { display: flex; }
+.ticket[data-pane="done"] .pane[data-pane="done"],
+.ticket[data-pane="confirm"] .pane[data-pane="confirm"] { display: flex; }
 
 .empty { margin: auto; max-width: 30ch; text-align: center; color: var(--text-3); }
 .t-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
@@ -203,9 +204,25 @@ h2 { margin: 32px 0 12px; font-size: 18px; font-weight: 600; }
 .ticket.is-cancelled .qr { opacity: .2; }
 .t-cap { margin: 12px 0 0; text-align: center; color: var(--text-3); font-size: 14px; overflow-wrap: anywhere; }
 .t-cap:empty { display: none; }
-.t-actions { margin-top: auto; padding-top: 20px; display: flex; gap: 8px; }
+.t-actions { margin-top: auto; padding-top: 20px; display: flex; flex-wrap: wrap; gap: 8px; }
 .t-actions.center { justify-content: center; }
 .push { margin-left: auto; }
+
+/* подтверждение суммы */
+.facts { margin: 16px 0 0; padding: 4px 0; display: grid; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.facts div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 15px; }
+.facts dt { color: var(--text-2); }
+.facts dd { margin: 0; font-weight: 500; text-align: right; }
+.pay-label { margin: 16px 0 0; color: var(--text-2); font-size: 14px; }
+.notice { margin: 12px 0 0; padding: 10px 14px; border-radius: var(--r-s); background: var(--amber-bg); color: var(--accent-ink); font-size: 14px; text-align: left; }
+.badge.late { background: var(--amber-bg); color: var(--accent-ink); }
+
+/* срок счёта */
+.t-timer { margin: 10px 0 0; text-align: center; color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; transition: color .3s; }
+.t-timer:empty { display: none; }
+.t-timer.soon { color: var(--accent-ink); font-weight: 500; }
+.expired { margin-top: 20px; padding: 20px; border-radius: var(--r-l); background: var(--sunk); text-align: center; }
+.expired p { margin: 0 0 14px; color: var(--text-2); font-size: 15px; }
 
 .checks { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 8px; font-size: 14px; color: var(--text-2); }
 .checks li { display: flex; gap: 10px; align-items: flex-start; }
@@ -317,6 +334,11 @@ button.tr:hover { background: #fcfbf9; }
   .tr-menu { grid-template-columns: 1fr auto auto; }
   .tr-menu .c-sum:nth-of-type(3) { display: none; }
   .row-card { flex-wrap: wrap; }
+  .order-foot { flex-wrap: wrap; }
+  .order-total { flex: 1 0 100%; margin-bottom: 4px; }
+  .order-foot #orderGo { flex: 1; }
+  .t-actions .grow { flex: 1 0 100%; }
+  .t-actions #cfCancel { flex: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

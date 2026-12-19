@@ -37,7 +37,9 @@ function ago(ts) {
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
-const STATUS = { open: "Ждёт оплаты", partial: "Оплачен частично", paid: "Оплачен", cancelled: "Отменён" };
+const STATUS = { open: "Ждёт оплаты", partial: "Оплачен частично", paid: "Оплачен", cancelled: "Отменён", expired: "Срок истёк" };
+const BADGE = { open: "wait", partial: "wait", paid: "paid", cancelled: "", expired: "late" };
+const mmss = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 
 // ================================================================ движение
 // Анимируем только transform и opacity, высоту — коротко и только у небольших блоков.
@@ -214,7 +216,9 @@ function setPane(pane) {
   // На телефоне счёт стоит под меню: прокручиваем к нему.
   if (pane !== "empty" && innerWidth <= 1000) requestAnimationFrame(() => ticket.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
-function resetTicket() { clearInterval(invPoll); current = null; ticket.classList.remove("is-cancelled"); setPane("empty"); }
+function resetTicket() { clearInterval(invPoll); clearInterval(tick); current = null; ticket.classList.remove("is-cancelled"); setPane("empty"); }
+// Секундомер карточки: возраст курса в подтверждении и остаток срока счёта.
+let tick = null;
 $$("[data-reset]").forEach((b) => b.addEventListener("click", () => { resetTicket(); $("#q").focus(); }));
 
 /** Главная сумма: в тенге, если счёт выставлен в тенге, иначе в ZEC с примерными тенге ниже. */
@@ -239,52 +243,99 @@ function showDone({ title, zec, kzt, sub, tx, link, next }) {
   setPane("done");
 }
 
+// Сумма, QR, срок — всё приходит с сервера. Экран только показывает и отсчитывает секунды до срока.
+let deadline = 0;
 function renderInvoice(inv) {
-  $("#invNo").textContent = "Счёт " + inv.id;
+  $("#invNo").textContent = "Счёт " + inv.id + (inv.version > 1 ? " · версия " + inv.version : "");
   $("#invDesc").textContent = inv.description;
   const [main, sub] = sumLines(inv.amount, inv.kzt);
   setMain($("#invMain"), main, inv.kzt ? "" : "ZEC");
-  $("#invSub").textContent = sub;
+  $("#invSub").textContent = inv.kzt && inv.rate ? sub + " по курсу 1 ZEC = " + fmtKzt(inv.rate) : sub;
   const b = $("#invBadge");
   b.textContent = STATUS[inv.status];
-  b.className = "badge " + ({ open: "wait", partial: "wait", paid: "paid", cancelled: "" })[inv.status];
+  b.className = "badge " + BADGE[inv.status];
   $("#invCap").textContent =
-    inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC"
+    inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC. Доплатить можно по этому же QR"
     : inv.status === "cancelled" ? "Счёт отменён, оплатить его больше нельзя"
+    : inv.status === "expired" ? ""
     : "Отсканируй кошельком Zcash";
+
+  // QR только действующей версии; сменилась версия — новая картинка, явно для кассира
+  const img = $("#invQr");
+  const box = $("#invQrBox");
+  if (inv.qr) {
+    if (img.dataset.src !== inv.qr) {
+      const swapped = img.dataset.for === inv.id && img.dataset.src;
+      img.dataset.for = inv.id;
+      img.dataset.src = inv.qr;
+      img.classList.remove("ready");
+      img.src = inv.qr;
+      if (swapped) toast("check", "Счёт обновлён: новая сумма и новый QR,", "версия " + inv.version);
+    }
+    if (box.hidden) { box.hidden = false; grow(box, 320); }
+  } else if (!box.hidden) {
+    shrink(box, () => { box.hidden = true; });
+  }
+  const expired = inv.status === "expired";
+  const ex = $("#invExpired");
+  if (expired && ex.hidden) { ex.hidden = false; grow(ex, 320); }
+  if (!expired) ex.hidden = true;
+
+  deadline = inv.status === "open" && inv.expires_in != null ? Date.now() + inv.expires_in * 1000 : 0;
+  renderTimer();
   $("#simulate").hidden = wallet.wallet !== "demo" || (inv.status !== "open" && inv.status !== "partial");
-  $("#cancelInv").hidden = inv.status !== "open";
+  $("#cancelInv").hidden = !["open", "expired"].includes(inv.status);
+  $("#copyLink").hidden = !inv.qr;
+  $("#customer").hidden = inv.status === "cancelled";
   $("#copyLink").dataset.uri = inv.uri;
   ticket.classList.toggle("is-cancelled", inv.status === "cancelled");
+}
+function renderTimer() {
+  const t = $("#invTimer");
+  if (!deadline) { t.textContent = ""; t.classList.remove("soon"); return; }
+  const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+  t.textContent = left > 0 ? "Сумма действует ещё " + mmss(left) : "Срок вышел, проверяю…";
+  t.classList.toggle("soon", left <= 60);
+  if (left === 0) { deadline = 0; refreshInvoice(); }
+}
+
+async function refreshInvoice() {
+  if (!current || current.pane !== "invoice") return;
+  const id = current.id;
+  try {
+    const fresh = await api("/api/invoices/" + encodeURIComponent(id));
+    if (!current || current.id !== id) return;
+    if (fresh.status === "paid") { clearInterval(invPoll); clearInterval(tick); showPaid(fresh); loadStatus(); loadActivity(); }
+    else renderInvoice(fresh);
+  } catch (_) { /* сеть моргнула — следующий тик */ }
 }
 
 function showInvoice(inv) {
   go("kassa");
   clearInterval(invPoll);
+  clearInterval(tick);
   current = { pane: "invoice", id: inv.id };
   if (inv.status === "paid") return showPaid(inv);
-  const img = $("#invQr");
-  if (img.dataset.for !== inv.id) {
-    img.dataset.for = inv.id;
-    img.classList.remove("ready");
-    img.src = "/api/invoices/" + encodeURIComponent(inv.id) + "/qr.svg";
-  }
+  const fresh = $("#invQr").dataset.for !== inv.id;
+  if (fresh) { $("#invQr").dataset.src = ""; $("#invQrBox").hidden = !inv.qr; $("#invExpired").hidden = true; }
   renderInvoice(inv);
   setPane("invoice");
   if (inv.status === "cancelled") return;
-  invPoll = setInterval(async () => {
-    if (!current || current.id !== inv.id) return clearInterval(invPoll);
-    try {
-      const fresh = await api("/api/invoices/" + encodeURIComponent(inv.id));
-      if (fresh.status === "paid") { clearInterval(invPoll); showPaid(fresh); loadStatus(); }
-      else renderInvoice(fresh);
-    } catch (_) { /* сеть моргнула — следующий тик */ }
-  }, 2000);
+  // опрос идёт и у истёкшего счёта: оплата по старому QR может прийти позже
+  invPoll = setInterval(refreshInvoice, 2000);
+  tick = setInterval(renderTimer, 1000);
 }
 function showPaid(inv) {
+  const notes = [];
+  if (inv.late) notes.push("Оплата пришла после срока счёта: покупатель заплатил сумму версии " + inv.paid_version + " по курсу на момент её выставления");
+  if (inv.extra_amount) notes.push("Пришло больше нужного на " + inv.extra_amount + " ZEC " + approx(inv.extra_amount) + ": верни разницу покупателю");
+  if (inv.cancelled) notes.push("Деньги пришли по отменённому счёту");
+  const n = $("#dnNote");
+  n.textContent = notes.join(". ");
+  n.hidden = !notes.length;
   showDone({
     title: "Оплачено",
-    zec: inv.amount,
+    zec: inv.paid_version && inv.paid_version !== inv.version ? inv.paid_amount : inv.amount,
     kzt: inv.kzt,
     sub: cap(inv.description),
     tx: inv.txid ? "Перевод " + short(inv.txid) + (inv.paid_at ? ", " + clock(inv.paid_at) : "") + (inv.confirmed ? "" : ", ждём блок") : "",
@@ -292,6 +343,78 @@ function showPaid(inv) {
     next: "Новый счёт",
   });
 }
+
+// ================================================================ подтверждение суммы
+// Сервер проверил курс и посчитал сумму; здесь только показываем и ждём решения кассира.
+let quote = null;
+function ageText(sec) {
+  if (sec < 10) return "только что";
+  if (sec < 60) return sec + " с назад";
+  return Math.floor(sec / 60) + " мин назад";
+}
+function showQuote(q, stale) {
+  go("kassa");
+  clearInterval(invPoll);
+  clearInterval(tick);
+  quote = { ...q, got: Date.now() };
+  current = { pane: "confirm", id: q.id };
+  $("#cfTitle").textContent = q.invoice ? "Обновление счёта " + q.invoice : "Подтверждение оплаты";
+  $("#cfDesc").textContent = q.description;
+  $("#cfKzt").textContent = fmtKzt(q.kzt);
+  $("#cfRate").textContent = "1 ZEC ≈ " + fmtKzt(q.kzt_per_zec);
+  $("#cfTtl").textContent = mmss(q.invoice_ttl);
+  setMain($("#cfAmount"), q.amount, "ZEC");
+  $("#cfPrev").textContent = q.previous_amount ? "Было " + q.previous_amount + " ZEC по прежнему курсу" : "";
+  const b = $("#cfBadge");
+  b.textContent = q.demo_rate ? "Демо-курс" : "Курс " + q.rate_source;
+  b.className = "badge " + (q.demo_rate ? "late" : "paid");
+  const n = $("#cfNotice");
+  n.textContent = stale ? "Пока ждали подтверждения, курс обновился. Проверь новую сумму и подтверди ещё раз" : "";
+  n.hidden = !stale;
+  $("#cfGo").disabled = false;
+  renderAge();
+  if (ticket.dataset.pane === "confirm") { if (stale) pop($("#cfAmount")); }
+  else setPane("confirm");
+  tick = setInterval(renderAge, 1000);
+}
+function renderAge() {
+  if (!quote) return;
+  $("#cfAge").textContent = ageText(quote.rate_age + Math.round((Date.now() - quote.got) / 1000));
+}
+$("#cfGo").addEventListener("click", async () => {
+  if (!quote) return;
+  const btn = $("#cfGo"), q = quote;
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  try {
+    const out = q.invoice
+      ? await api("/api/invoices/" + encodeURIComponent(q.invoice) + "/renew", { quote_id: q.id })
+      : await api("/api/checkout", { quote_id: q.id });
+    if (out.type === "stale") return showQuote(out.quote, true);
+    if (!q.invoice) { order.clear(); renderMenuGrid(); renderOrder(); }
+    quote = null;
+    showInvoice(out.invoice);
+    loadActivity();
+  } catch (e) {
+    showError(e.message);
+    btn.disabled = false;
+  } finally { btn.removeAttribute("aria-busy"); }
+});
+$("#cfCancel").addEventListener("click", async () => {
+  const q = quote;
+  quote = null;
+  clearInterval(tick);
+  if (q && q.invoice) { try { return showInvoice(await api("/api/invoices/" + encodeURIComponent(q.invoice))); } catch (_) {} }
+  resetTicket();
+});
+$("#renewBtn").addEventListener("click", async () => {
+  if (!current) return;
+  const btn = $("#renewBtn");
+  btn.setAttribute("aria-busy", "true");
+  try { showQuote(await api("/api/invoices/" + encodeURIComponent(current.id) + "/quote", {})); }
+  catch (e) { showError(e.message); }
+  finally { btn.removeAttribute("aria-busy"); }
+});
 
 function showDraft(d) {
   go("kassa");
@@ -372,6 +495,7 @@ async function run(text) {
   try {
     const out = await api("/api/ask", { text });
     if (out.type === "invoice") { showInvoice(out.invoice); refresh(); }
+    else if (out.type === "quote") showQuote(out.quote);
     else showDraft(out.draft);
     q.value = "";
     renderUnderstood(null);
@@ -466,13 +590,13 @@ function sumCell(zec, kzt, sign = "") {
   else { c.append(sign + zec + " ZEC"); c.append(h("small", "sum-sub", approx(zec))); }
   return c;
 }
-const badge = (status) => h("span", "badge " + ({ open: "wait", partial: "wait", paid: "paid", cancelled: "" })[status], STATUS[status]);
+const badge = (status) => h("span", "badge " + BADGE[status], STATUS[status]);
 
 async function renderInvoices() {
   const box = $("#invTable");
   let list = [];
   try { list = await api("/api/invoices"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
-  const f = { all: () => true, open: (i) => i.status === "open" || i.status === "partial", paid: (i) => i.status === "paid", cancelled: (i) => i.status === "cancelled" }[invFilter];
+  const f = { all: () => true, open: (i) => ["open", "partial", "expired"].includes(i.status), paid: (i) => i.status === "paid", cancelled: (i) => i.status === "cancelled" }[invFilter];
   list = list.filter(f);
   const head = row([["Номер", "c-id"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Статус", ""], ["Когда", "c-when"]], "th");
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Здесь пусто. Выстави счёт на кассе")); return; }
@@ -588,17 +712,15 @@ function renderOrder() {
   if (!shown) { box.hidden = false; grow(box, 320); }
   const total = lines.reduce((s, l) => s + l.p.kzt * l.qty, 0);
   tween($("#orderKzt"), total, fmtKzt);
-  $("#orderZec").textContent = "≈ " + zecFor(total) + " ZEC, точная сумма будет в счёте";
+  $("#orderZec").textContent = "≈ " + zecFor(total) + " ZEC, точная сумма — после проверки курса";
 }
 $("#orderClear").addEventListener("click", () => { order.clear(); renderMenuGrid(); renderOrder(); });
 $("#orderGo").addEventListener("click", async () => {
   const btn = $("#orderGo");
   btn.setAttribute("aria-busy", "true");
   try {
-    const inv = await api("/api/checkout", { items: [...order].map(([id, qty]) => ({ id, qty })) });
-    order.clear(); renderMenuGrid(); renderOrder();
-    showInvoice(inv);
-    loadActivity();
+    // сервер проверяет курс и считает сумму; заказ очистим, когда кассир подтвердит
+    showQuote(await api("/api/quote", { items: [...order].map(([id, qty]) => ({ id, qty })) }));
   } catch (e) { showError(e.message); }
   finally { btn.removeAttribute("aria-busy"); }
 });

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use agent::{Agent, Outcome, Policy};
+use agent::{Agent, Confirmed, Outcome, Policy};
 
 #[derive(Parser)]
 #[command(name = "zeckassa", version, about = "Приватная касса и платёжный агент на Zcash testnet")]
@@ -29,9 +29,10 @@ struct Cli {
     /// demo — ненастоящий кошелёк для показа; zingo — настоящий testnet через zingo-cli
     #[arg(long, global = true, default_value = "demo", value_parser = ["demo", "zingo"])]
     wallet: String,
-    /// Папка с данными (счета, контакты, демо-кошелёк)
-    #[arg(long, global = true, default_value = "zeckassa-data")]
-    data: PathBuf,
+    /// Папка с данными (счета, контакты, кошелёк). По умолчанию у демо и настоящего
+    /// кошелька разные папки: zeckassa-demo и zeckassa-data
+    #[arg(long, global = true)]
+    data: Option<PathBuf>,
     /// Лимит на один перевод, ZEC
     #[arg(long, global = true, default_value = "0.5")]
     max: String,
@@ -81,10 +82,11 @@ enum ContactCmd {
 }
 
 fn build(cli: &Cli) -> Result<Agent> {
-    let store = store::Store::open(&cli.data)?;
+    let data = cli.data.clone().unwrap_or_else(|| PathBuf::from(if cli.wallet == "zingo" { "zeckassa-data" } else { "zeckassa-demo" }));
+    let store = store::Store::open(&data, &cli.wallet)?;
     let wallet: Box<dyn wallet::Wallet> = match cli.wallet.as_str() {
-        "zingo" => Box::new(wallet::Zingo::from_env(&cli.data)),
-        _ => Box::new(wallet::DemoWallet::open(&cli.data)?),
+        "zingo" => Box::new(wallet::Zingo::from_env(&data)),
+        _ => Box::new(wallet::DemoWallet::open(&data)?),
     };
     let policy = Policy { max_zats: amount::parse_zec(&cli.max)?, allow_transparent: cli.allow_transparent };
     let llm = cli.llm_url.clone().map(|url| llm::Llm { url, model: cli.llm_model.clone() });
@@ -109,6 +111,18 @@ fn main() -> Result<()> {
                 Outcome::Invoice { invoice, understood } => {
                     println!("Понял ({}): счёт на {} ZEC за «{}»", understood.source, invoice.amount, invoice.description);
                     println!("Номер: {}\nСсылка на оплату:\n{}", invoice.id, invoice.uri);
+                }
+                Outcome::Quote { quote, understood } => {
+                    println!(
+                        "Понял ({}): счёт на {} ₸ = {} ZEC по курсу 1 ZEC = {} ₸ ({})",
+                        understood.source, quote.kzt, quote.amount, quote.kzt_per_zec, quote.rate_source
+                    );
+                    match agent.confirm(&quote.id, None)? {
+                        Confirmed::Invoice { invoice } => {
+                            println!("Номер: {}, действует {} с\nСсылка на оплату:\n{}", invoice.id, invoice.expires_in.unwrap_or(0), invoice.uri)
+                        }
+                        Confirmed::Stale { quote } => println!("Курс устарел, новая сумма {} ZEC. Повтори команду", quote.amount),
+                    }
                 }
                 Outcome::Pay { draft, understood } => {
                     println!("Понял ({}): перевод {} ZEC → {} ({})", understood.source, draft.amount, draft.to_label, draft.to_short);

@@ -1,11 +1,13 @@
 //! Меню кафе и цены в тенге. Покупатель видит цену в ₸, касса пересчитывает её в ZEC
-//! по курсу и выставляет счёт в ZEC. Курс задаётся вручную или берётся с CoinGecko.
+//! по рыночному курсу CoinGecko и выставляет счёт в ZEC.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// Курс по умолчанию, пока его не обновили: ₸ за 1 ZEC (примерно, декабрь 2026).
-pub const DEFAULT_RATE: u64 = 300_000;
+/// Курс только для демо-режима без интернета: ₸ за 1 ZEC. В реальном режиме не используется,
+/// на экране подписан как демо-курс.
+pub const DEMO_RATE: u64 = 300_000;
+pub const DEMO_SOURCE: &str = "демо-курс";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Product {
@@ -28,13 +30,13 @@ pub struct Rate {
     /// Сколько тенге стоит 1 ZEC.
     pub kzt_per_zec: u64,
     pub updated: u64,
-    /// "вручную", "CoinGecko" или "по умолчанию".
+    /// "CoinGecko"; пусто — курса ещё нет.
     pub source: String,
 }
 
 impl Default for Rate {
     fn default() -> Self {
-        Rate { kzt_per_zec: DEFAULT_RATE, updated: 0, source: "по умолчанию".into() }
+        Rate { kzt_per_zec: 0, updated: 0, source: String::new() }
     }
 }
 

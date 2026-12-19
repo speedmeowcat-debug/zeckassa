@@ -41,6 +41,10 @@
   .paid .done > :nth-child(3) { animation-delay: .22s; }
   .paid .done > :nth-child(4) { animation-delay: .32s; }
   .gone { margin: 24px 0 0; }
+  .timer { margin: 10px 0 0; color: var(--text-3); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .timer:empty { display: none; }
+  .expired, .renewed { margin: 20px 0 0; padding: 14px 16px; border-radius: 16px; background: #fdf3dc; color: var(--accent-ink); font-size: 15px; animation: rise .45s var(--ease) both; }
+  .renewed { margin: 16px 0 0; background: #f1f0ec; color: var(--text-2); }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .ok { width: 88px; height: 88px; margin: 16px auto 0; border-radius: 50%; background: var(--green-bg); display: grid; place-items: center; }
   .ok svg { width: 44px; height: 44px; fill: none; stroke: var(--green); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; }
@@ -74,10 +78,15 @@
       <p class="desc" id="desc"></p>
       <p class="sum" id="sum"></p>
       <p class="sub" id="sub"></p>
-      <div class="qr"><img id="qr" alt="QR-код для оплаты" width="260" height="260"></div>
-      <p class="hint">Отсканируйте кошельком Zcash</p>
-      <p class="note">Платёж скрытый: сумму и назначение видите только вы и касса</p>
+      <p class="renewed" id="renewed" hidden>Сумма пересчитана по новому курсу, старый QR больше не действует</p>
+      <div id="payBox">
+        <div class="qr"><img id="qr" alt="QR-код для оплаты" width="260" height="260"></div>
+        <p class="hint">Отсканируйте кошельком Zcash</p>
+        <p class="note">Платёж скрытый: сумму и назначение видите только вы и касса</p>
+      </div>
+      <p class="expired" id="expired" hidden>Срок счёта истёк. Кассир пересчитает сумму по текущему курсу и покажет новый QR</p>
       <span class="wait"><i></i><span id="waitText">Ждём оплату</span></span>
+      <p class="timer" id="timer"></p>
     </div>
     <div class="done" aria-live="polite">
       <div class="ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></div>
@@ -101,7 +110,7 @@ let rate = 0;
 fetch("/api/menu").then((r) => r.json()).then((m) => { rate = (m.rate && m.rate.kzt_per_zec) || 0; }).catch(() => {});
 const approx = (zec) => (rate ? "≈ " + fmtKzt(Number(zec) * rate) : "");
 
-let timer, qrSet = false;
+let timer;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 $("#qr").addEventListener("load", (e) => e.currentTarget.classList.add("ready"));
 /** Меняет содержимое карточки и плавно подгоняет её высоту. */
@@ -116,23 +125,50 @@ function gone(text) {
   morph(() => $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text }), back));
   clearInterval(timer);
 }
+// Всё приходит с кассы: сумма, версия, адрес QR и срок. Экран только показывает.
+let shownQr = "", deadline = 0, failures = 0;
+const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+function renderTimer() {
+  const left = deadline ? Math.max(0, Math.round((deadline - Date.now()) / 1000)) : 0;
+  $("#timer").textContent = deadline && left > 0 ? "Сумма действует ещё " + mmss(left) : "";
+}
+setInterval(renderTimer, 1000);
 async function tick() {
-  let inv;
+  let inv, r;
   try {
-    const r = await fetch("/api/invoices/" + encodeURIComponent(id));
+    r = await fetch("/api/invoices/" + encodeURIComponent(id));
     inv = await r.json();
-    if (!r.ok) throw new Error(inv.error);
-  } catch (e) { return gone("Счёт не найден"); }
+  } catch (e) {
+    if (++failures > 5) $("#waitText").textContent = "Нет связи с кассой";
+    return;
+  }
+  if (r.status === 404) return gone("Счёт не найден");
+  if (!r.ok) return;
+  failures = 0;
   $("#desc").textContent = inv.description;
   // Счёт в тенге: главная сумма в тенге, ниже точная сумма в ZEC. Счёт в ZEC: наоборот, тенге примерно.
   const sum = $("#sum");
   if (inv.kzt) { sum.textContent = fmtKzt(inv.kzt); $("#sub").textContent = inv.amount + " ZEC"; }
   else { sum.replaceChildren(inv.amount + " ", Object.assign(document.createElement("small"), { textContent: "ZEC" })); $("#sub").textContent = approx(inv.amount); }
   $("#paidDesc").textContent = inv.description + ", " + (inv.kzt ? fmtKzt(inv.kzt) : inv.amount + " ZEC");
-  if (!qrSet) qrSet = true, $("#qr").src = "/api/invoices/" + encodeURIComponent(id) + "/qr.svg";
-  if (inv.status === "partial") $("#waitText").textContent = "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC";
   if (inv.status === "cancelled") return gone("Счёт отменён");
-  if (inv.status === "paid") { morph(() => $("#card").classList.add("paid")); clearInterval(timer); }
+  if (inv.status === "paid") { deadline = 0; renderTimer(); morph(() => $("#card").classList.add("paid")); clearInterval(timer); return; }
+
+  const expired = inv.status === "expired";
+  morph(() => {
+    $("#payBox").hidden = expired || !inv.qr;
+    $("#expired").hidden = !expired;
+    $("#waitText").textContent = expired ? "Ждём новый счёт"
+      : inv.status === "partial" ? "Пришло " + inv.paid_amount + " из " + inv.amount + " ZEC" : "Ждём оплату";
+    if (inv.qr && inv.qr !== shownQr) {
+      if (shownQr) $("#renewed").hidden = false;
+      shownQr = inv.qr;
+      $("#qr").classList.remove("ready");
+      $("#qr").src = inv.qr;
+    }
+  });
+  deadline = inv.status === "open" && inv.expires_in != null ? Date.now() + inv.expires_in * 1000 : 0;
+  renderTimer();
 }
 tick();
 timer = setInterval(tick, 2000);

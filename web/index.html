@@ -61,7 +61,7 @@
             <div class="order-foot">
               <div class="order-total"><b id="orderKzt"></b><span id="orderZec"></span></div>
               <button class="btn btn-ghost" id="orderClear" type="button">Очистить</button>
-              <button class="btn btn-accent" id="orderGo" type="button">Выставить счёт</button>
+              <button class="btn btn-accent" id="orderGo" type="button">Перейти к оплате</button>
             </div>
           </div>
         </section>
@@ -75,13 +75,38 @@
             <p class="empty">Выбери позиции из меню или напиши, что сделать. Счёт с QR появится здесь.</p>
           </div>
 
+          <!-- подтверждение суммы по актуальному курсу -->
+          <div class="pane" data-pane="confirm">
+            <div class="t-head"><span class="muted" id="cfTitle">Подтверждение оплаты</span><span class="badge" id="cfBadge"></span></div>
+            <p class="t-desc" id="cfDesc"></p>
+            <dl class="facts">
+              <div><dt>Стоимость заказа</dt><dd id="cfKzt"></dd></div>
+              <div><dt>Актуальный курс</dt><dd id="cfRate"></dd></div>
+              <div><dt>Курс обновлён</dt><dd id="cfAge"></dd></div>
+              <div><dt>Срок действия счёта</dt><dd id="cfTtl"></dd></div>
+            </dl>
+            <p class="pay-label">К оплате</p>
+            <p class="t-main" id="cfAmount"></p>
+            <p class="t-sub" id="cfPrev"></p>
+            <p class="notice" id="cfNotice" role="status" hidden></p>
+            <div class="t-actions">
+              <button class="btn btn-accent grow" id="cfGo" type="button">Подтвердить и получить QR-код</button>
+              <button class="btn btn-ghost" id="cfCancel" type="button">Отмена</button>
+            </div>
+          </div>
+
           <!-- счёт -->
           <div class="pane" data-pane="invoice">
             <div class="t-head"><span class="muted" id="invNo"></span><span class="badge" id="invBadge"></span></div>
             <p class="t-desc" id="invDesc"></p>
             <p class="t-main" id="invMain"></p>
             <p class="t-sub" id="invSub"></p>
-            <div class="qr"><img id="invQr" alt="QR-код для оплаты счёта" width="200" height="200"></div>
+            <div class="qr" id="invQrBox"><img id="invQr" alt="QR-код для оплаты счёта" width="200" height="200"></div>
+            <div class="expired" id="invExpired" hidden>
+              <p>Срок счёта истёк, QR больше не действует. Сумму нужно пересчитать по текущему курсу</p>
+              <button class="btn btn-accent" id="renewBtn" type="button">Обновить по текущему курсу</button>
+            </div>
+            <p class="t-timer" id="invTimer"></p>
             <p class="t-cap" id="invCap"></p>
             <div class="t-actions">
               <button class="btn btn-icon" id="copyLink" type="button" title="Скопировать ссылку на оплату" aria-label="Скопировать ссылку на оплату"><svg class="ico"><use href="#i-copy"/></svg></button>
@@ -113,6 +138,7 @@
               <p class="t-main center" id="dnMain"></p>
               <p class="t-sub center" id="dnSub"></p>
               <p class="t-cap" id="dnTx"></p>
+              <p class="notice" id="dnNote" hidden></p>
               <div class="t-actions center">
                 <a class="btn btn-ghost" id="dnLink" target="_blank" rel="noopener" hidden>Обозреватель</a>
                 <button class="btn btn-dark" data-reset type="button" id="dnNext"></button>

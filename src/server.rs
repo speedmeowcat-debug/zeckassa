@@ -4,10 +4,12 @@
 //! GET  /api/status               кошелёк, сеть, баланс, лимит
 //! POST /api/understand {text}    что понято из фразы (без последствий) — для подсказки при вводе
 //! POST /api/ask {text}           фраза → счёт или черновик перевода
-//! POST /api/invoices {amount, description}
+//! POST /api/invoices {amount, description}  счёт в ZEC (без курса и срока)
 //! GET  /api/invoices             последние счета
 //! GET  /api/invoices/{id}        один счёт (касса опрашивает его каждые 2 секунды)
-//! GET  /api/invoices/{id}/qr.svg QR-код ссылки на оплату
+//! GET  /api/invoices/{id}/qr.svg?v=N  QR действующей версии (истёк — 410, версия старая — 409)
+//! POST /api/invoices/{id}/quote   истёкший счёт → котировка по текущему курсу
+//! POST /api/invoices/{id}/renew {quote_id}  подтвердить котировку → новая версия и новый QR
 //! POST /api/invoices/{id}/cancel  отменить неоплаченный счёт
 //! GET  /api/activity             лента событий и цифры за сегодня
 //! GET  /c/{id}                   экран покупателя для второго монитора
@@ -16,13 +18,14 @@
 //! GET  /api/sent                 отправленные переводы
 //! GET/POST /api/contacts         контакты
 //! GET/POST /api/menu             меню в тенге; POST /api/menu/{id}/delete
-//! POST /api/rate {kzt_per_zec}   курс вручную; POST /api/rate/refresh — с CoinGecko (и так раз в 2 минуты)
-//! POST /api/checkout {items}     заказ из меню → счёт в тенге
+//! POST /api/rate/refresh         курс с CoinGecko (и так раз в 2 минуты)
+//! POST /api/quote {items}        заказ из меню → котировка: сумма в ZEC по актуальному курсу
+//! POST /api/checkout {quote_id}  подтвердить котировку → счёт на 5 минут (или новая котировка, если курс устарел)
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -44,7 +47,15 @@ impl IntoResponse for ApiError {
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         let msg = e.to_string();
-        let code = if msg.starts_with("нет счёта") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
+        let code = if msg.starts_with("нет счёта") {
+            StatusCode::NOT_FOUND
+        } else if msg.starts_with("срок счёта истёк") || msg.starts_with("по этому счёту QR") {
+            StatusCode::GONE
+        } else if msg.starts_with("версия QR устарела") || msg.starts_with("котировка") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::BAD_REQUEST
+        };
         ApiError(code, msg)
     }
 }
@@ -80,8 +91,12 @@ struct NewProduct {
     kzt: u64,
 }
 #[derive(Deserialize)]
-struct SetRate {
-    kzt_per_zec: u64,
+struct ConfirmReq {
+    quote_id: String,
+}
+#[derive(Deserialize)]
+struct QrQuery {
+    v: Option<u32>,
 }
 #[derive(Deserialize)]
 struct OrderItem {
@@ -170,23 +185,32 @@ pub fn router(agent: Arc<Agent>) -> Router {
                 .post(|State(a): Ap, Json(r): Json<NewProduct>| async move { blocking(&a, move |a| a.add_product(&r.name, r.kzt)).await }),
         )
         .route("/api/menu/{id}/delete", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.remove_product(&id)).await }))
-        .route("/api/rate", post(|State(a): Ap, Json(r): Json<SetRate>| async move { blocking(&a, move |a| a.set_rate(r.kzt_per_zec, "вручную")).await }))
         .route("/api/rate/refresh", post(|State(a): Ap| async move { blocking(&a, |a| a.refresh_rate()).await }))
         .route(
-            "/api/checkout",
+            "/api/quote",
             post(|State(a): Ap, Json(r): Json<Order>| async move {
-                blocking(&a, move |a| a.checkout(&r.items.into_iter().map(|i| (i.id, i.qty)).collect::<Vec<_>>())).await
+                blocking(&a, move |a| a.quote_order(&r.items.into_iter().map(|i| (i.id, i.qty)).collect::<Vec<_>>())).await
+            }),
+        )
+        .route("/api/checkout", post(|State(a): Ap, Json(r): Json<ConfirmReq>| async move { blocking(&a, move |a| a.confirm(&r.quote_id, None)).await }))
+        .route("/api/invoices/{id}/quote", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.requote(&id)).await }))
+        .route(
+            "/api/invoices/{id}/renew",
+            post(|State(a): Ap, Path(id): Path<String>, Json(r): Json<ConfirmReq>| async move {
+                blocking(&a, move |a| a.confirm(&r.quote_id, Some(&id))).await
             }),
         )
         .with_state(agent)
 }
 
-async fn qr(State(a): Ap, Path(id): Path<String>) -> Result<Response, ApiError> {
+/// QR рисуется из той же версии счёта, что и сумма на экране. Кэшировать нельзя:
+/// у истёкшего счёта QR пропадает, у новой версии он другой.
+async fn qr(State(a): Ap, Path(id): Path<String>, Query(q): Query<QrQuery>) -> Result<Response, ApiError> {
     let a2 = a.clone();
-    let inv = tokio::task::spawn_blocking(move || a2.invoice(&id))
+    let uri = tokio::task::spawn_blocking(move || a2.qr_uri(&id, q.v))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
-    let code = qrcode::QrCode::with_error_correction_level(inv.uri.as_bytes(), qrcode::EcLevel::M)
+    let code = qrcode::QrCode::with_error_correction_level(uri.as_bytes(), qrcode::EcLevel::M)
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let svg = code
         .render::<qrcode::render::svg::Color>()
@@ -195,7 +219,7 @@ async fn qr(State(a): Ap, Path(id): Path<String>) -> Result<Response, ApiError> 
         .dark_color(qrcode::render::svg::Color("#08090a"))
         .light_color(qrcode::render::svg::Color("#ffffff"))
         .build();
-    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=3600")], svg).into_response())
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response())
 }
 
 /// Как часто касса сама обновляет курс, секунд.

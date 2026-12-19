@@ -22,16 +22,59 @@ pub enum Status {
     Paid,
     /// Отменён кассиром. Если деньги всё же придут, сверка покажет их.
     Cancelled,
+    /// Срок счёта в тенге истёк, денег по нему нет: QR скрыт, нужен новый курс.
+    Expired,
+}
+
+/// Через сколько секунд после срока оплата считается «пришедшей после срока»:
+/// перевод могли отправить в последнюю секунду, а касса увидеть его позже.
+pub const GRACE: u64 = 120;
+
+/// Одна версия счёта: сумма в ZEC и (для счёта в ₸) курс, по которому она посчитана.
+/// Версия после выставления не меняется. Новый курс — новая версия с новой меткой и новым QR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quote {
+    pub v: u32,
+    pub zats: u64,
+    #[serde(default)]
+    pub kzt: Option<u64>,
+    #[serde(default)]
+    pub rate: Option<u64>,
+    /// Когда источник отдал курс.
+    #[serde(default)]
+    pub rate_at: Option<u64>,
+    pub issued: u64,
+    /// До какого момента действует сумма. У счёта в ZEC срока нет.
+    #[serde(default)]
+    pub expires: Option<u64>,
+}
+
+/// Входящий перевод, засчитанный счёту. Один txid учитывается один раз.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Payment {
+    pub txid: String,
+    pub zats: u64,
+    /// Версия счёта из метки в заметке.
+    pub v: u32,
+    /// Когда касса впервые увидела перевод.
+    pub seen: u64,
+    pub confirmed: bool,
+}
+
+fn one() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Invoice {
     pub id: String,
+    /// Сумма действующей версии, в затошах.
     pub zats: u64,
     pub description: String,
     pub address: String,
     pub created: u64,
     pub status: Status,
+    /// Всего пришло по счёту (по всем версиям).
     pub paid_zats: u64,
     pub txids: Vec<String>,
     /// Все оплачивающие переводы уже в блоке.
@@ -45,18 +88,63 @@ pub struct Invoice {
     /// Позиции заказа из меню.
     #[serde(default)]
     pub items: Vec<Line>,
+    /// Номер действующей версии.
+    #[serde(default = "one")]
+    pub version: u32,
+    #[serde(default)]
+    pub quotes: Vec<Quote>,
+    #[serde(default)]
+    pub payments: Vec<Payment>,
+    #[serde(default)]
+    pub cancelled: bool,
+    /// Какой версией счёт оплачен.
+    #[serde(default)]
+    pub paid_version: Option<u32>,
+    /// Оплата пришла позже срока (с запасом GRACE): сумма по старому курсу.
+    #[serde(default)]
+    pub late: bool,
+    /// Пришло больше, чем нужно (например, оплатили и старый, и новый QR): вернуть покупателю.
+    #[serde(default)]
+    pub extra_zats: u64,
 }
 
 impl Invoice {
+    /// Счета из старых файлов: одна версия из полей zats/kzt/rate, без срока.
+    pub fn ensure_quotes(&mut self) {
+        if self.quotes.is_empty() {
+            self.quotes.push(Quote { v: 1, zats: self.zats, kzt: self.kzt, rate: self.rate, rate_at: None, issued: self.created, expires: None });
+            self.version = 1;
+        }
+    }
+    pub fn active(&self) -> Option<&Quote> {
+        self.quotes.iter().find(|q| q.v == self.version)
+    }
+    pub fn expires(&self) -> Option<u64> {
+        self.active().and_then(|q| q.expires)
+    }
+    fn quote(&self, v: u32) -> Option<&Quote> {
+        self.quotes.iter().find(|q| q.v == v)
+    }
+
+    /// Метка в заметке: `INV:<номер>` у первой версии, `INV:<номер>-<версия>` у следующих.
+    pub fn tag(&self) -> String {
+        if self.version <= 1 {
+            format!("INV:{}", self.id)
+        } else {
+            format!("INV:{}-{}", self.id, self.version)
+        }
+    }
+
     pub fn memo(&self) -> String {
-        let mut m = format!("INV:{} {}", self.id, self.description);
+        let mut m = format!("{} {}", self.tag(), self.description);
         while m.len() > 512 {
             m.pop();
         }
         m.trim_end().to_string()
     }
 
-    /// Ссылка ZIP-321: её содержит QR-код, любой кошелёк Zcash её понимает.
+    /// Ссылка ZIP-321 действующей версии: её содержит QR-код, любой кошелёк Zcash её понимает.
+    /// Сумма — та, которую получит касса; комиссию сети платит покупатель сверху.
     pub fn uri(&self) -> String {
         format!(
             "zcash:{}?amount={}&memo={}&message={}",
@@ -65,6 +153,72 @@ impl Invoice {
             b64url(self.memo().as_bytes()),
             pct(&self.description)
         )
+    }
+
+    /// Статус на момент `now`: открытый счёт с истёкшим сроком — «истёк».
+    pub fn status_at(&self, now: u64) -> Status {
+        match self.status {
+            Status::Open if self.expires().is_some_and(|e| now > e) => Status::Expired,
+            s => s,
+        }
+    }
+
+    /// Новая версия по новой котировке. Только для истёкшего счёта без денег.
+    pub fn renew(&mut self, mut q: Quote, now: u64) -> Result<()> {
+        self.ensure_quotes();
+        if self.status_at(now) != Status::Expired {
+            bail!("обновить можно только истёкший счёт, по которому ещё не пришли деньги");
+        }
+        q.v = self.quotes.iter().map(|q| q.v).max().unwrap_or(0) + 1;
+        self.version = q.v;
+        self.zats = q.zats;
+        self.kzt = q.kzt;
+        self.rate = q.rate;
+        self.status = Status::Open;
+        self.quotes.push(q);
+        Ok(())
+    }
+
+    /// Пересчитать оплату по засчитанным переводам. true — счёт только что стал оплаченным.
+    fn settle(&mut self, now: u64) -> bool {
+        let was_paid = self.status == Status::Paid;
+        self.paid_zats = self.payments.iter().map(|p| p.zats).sum();
+        self.txids = self.payments.iter().map(|p| p.txid.clone()).collect();
+        self.confirmed = !self.payments.is_empty() && self.payments.iter().all(|p| p.confirmed);
+        // Каждая версия — отдельное предложение на полную сумму. Оплачен счёт той версией,
+        // которая первой набрала свою сумму; всё остальное — переплата к возврату.
+        let mut order: Vec<&Payment> = self.payments.iter().collect();
+        order.sort_by_key(|p| p.seen);
+        let mut sums: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut done: Option<(u32, u64)> = None;
+        for p in &order {
+            let v = if self.quote(p.v).is_some() { p.v } else { self.version };
+            let s = sums.entry(v).or_default();
+            *s += p.zats;
+            if done.is_none() && *s >= self.quote(v).map_or(u64::MAX, |q| q.zats) {
+                done = Some((v, p.seen));
+            }
+        }
+        match done {
+            Some((v, at)) => {
+                let need = self.quote(v).map_or(0, |q| q.zats);
+                self.status = Status::Paid;
+                self.paid_version = Some(v);
+                self.extra_zats = self.paid_zats - need;
+                self.late = self.quote(v).and_then(|q| q.expires).is_some_and(|e| at > e + GRACE);
+                if !was_paid {
+                    self.paid_at = Some(now);
+                }
+            }
+            None if !self.payments.is_empty() => self.status = Status::Partial,
+            None => {
+                self.status = if self.cancelled { Status::Cancelled } else { Status::Open };
+            }
+        }
+        if self.status == Status::Open && self.expires().is_some_and(|e| now > e) {
+            self.status = Status::Expired;
+        }
+        self.status == Status::Paid && !was_paid
     }
 }
 
@@ -91,35 +245,67 @@ pub fn new_id() -> String {
     (0..6).map(|_| ABC[r.gen_range(0..ABC.len())] as char).collect()
 }
 
-/// Есть ли в заметке метка `INV:<id>` (в любом месте, в любом регистре, отдельным словом).
-pub fn has_tag(memo: &str, id: &str) -> bool {
+/// Метка счёта из заметки: `INV:<номер>` или `INV:<номер>-<версия>`, в любом регистре,
+/// отдельным словом. Берётся первая метка: один перевод засчитывается одному счёту.
+pub fn parse_tag(memo: &str) -> Option<(String, u32)> {
     let m = memo.to_lowercase();
-    let needle = format!("inv:{}", id.to_lowercase());
-    m.match_indices(&needle).any(|(i, _)| {
-        let before_ok = m[..i].chars().next_back().map_or(true, |c| !c.is_alphanumeric());
-        let after_ok = m[i + needle.len()..].chars().next().map_or(true, |c| !c.is_alphanumeric());
-        before_ok && after_ok
-    })
-}
-
-/// Сверка: для каждого неоплаченного счёта складываем входящие с его меткой.
-/// Возвращает номера счетов, которые только что стали оплаченными.
-pub fn reconcile(invoices: &mut [Invoice], incoming: &[Incoming]) -> Vec<String> {
-    let mut newly = vec![];
-    for inv in invoices.iter_mut() {
-        let mut seen = std::collections::HashSet::new();
-        let hits: Vec<&Incoming> =
-            incoming.iter().filter(|t| has_tag(&t.memo, &inv.id) && seen.insert(t.txid.clone())).collect();
-        if hits.is_empty() {
+    for (i, _) in m.match_indices("inv:") {
+        if m[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()) {
             continue;
         }
-        let was_paid = inv.status == Status::Paid;
-        inv.paid_zats = hits.iter().map(|t| t.zats).sum();
-        inv.txids = hits.iter().map(|t| t.txid.clone()).collect();
-        inv.confirmed = hits.iter().all(|t| t.confirmed);
-        inv.status = if inv.paid_zats >= inv.zats { Status::Paid } else { Status::Partial };
-        if inv.status == Status::Paid && !was_paid {
-            inv.paid_at = Some(now());
+        let rest = &m[i + 4..];
+        let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        if id.is_empty() {
+            continue;
+        }
+        let tail = &rest[id.len()..];
+        let (v, after) = match tail.strip_prefix('-') {
+            Some(t) => {
+                let d: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+                match d.parse::<u32>() {
+                    Ok(v) if v >= 1 => (v, &t[d.len()..]),
+                    _ => continue,
+                }
+            }
+            None => (1, tail),
+        };
+        if after.chars().next().is_some_and(|c| c.is_alphanumeric()) {
+            continue;
+        }
+        return Some((id, v));
+    }
+    None
+}
+
+/// Есть ли в заметке метка счёта `id` (любой версии).
+#[cfg(test)]
+pub fn has_tag(memo: &str, id: &str) -> bool {
+    parse_tag(memo).is_some_and(|(i, _)| i == id.to_lowercase())
+}
+
+/// Сверка: входящие переводы раскладываются по счетам по метке в заметке.
+/// Один txid — один счёт и один раз, сколько бы раз кошелёк его ни показал.
+/// Возвращает номера счетов, которые только что стали оплаченными.
+pub fn reconcile(invoices: &mut [Invoice], incoming: &[Incoming], now: u64) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    let mut by_id: BTreeMap<String, Vec<(&Incoming, u32)>> = BTreeMap::new();
+    for t in incoming {
+        if let Some((id, v)) = parse_tag(&t.memo) {
+            if used.insert(t.txid.clone()) {
+                by_id.entry(id).or_default().push((t, v));
+            }
+        }
+    }
+    let mut newly = vec![];
+    for inv in invoices.iter_mut() {
+        inv.ensure_quotes();
+        for (t, v) in by_id.get(&inv.id).into_iter().flatten() {
+            match inv.payments.iter_mut().find(|p| p.txid == t.txid) {
+                Some(p) => p.confirmed = t.confirmed,
+                None => inv.payments.push(Payment { txid: t.txid.clone(), zats: t.zats, v: *v, seen: now, confirmed: t.confirmed }),
+            }
+        }
+        if inv.settle(now) {
             newly.push(inv.id.clone());
         }
     }
@@ -137,8 +323,22 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(dir: &Path) -> Result<Self> {
+    /// Папка данных принадлежит одному режиму: демо или настоящий кошелёк.
+    /// Метка режима пишется при первом запуске; чужая метка — отказ, чтобы
+    /// демо-счета с ненастоящими переводами не смешались с настоящими.
+    pub fn open(dir: &Path, mode: &str) -> Result<Self> {
         std::fs::create_dir_all(dir).with_context(|| format!("не создаётся папка {}", dir.display()))?;
+        let marker = dir.join("mode");
+        match std::fs::read_to_string(&marker) {
+            Ok(m) if m.trim() != mode => bail!(
+                "папка {} содержит данные режима «{}», а касса запущена в режиме «{}». Укажи другую папку: --data <папка>",
+                dir.display(),
+                m.trim(),
+                mode
+            ),
+            Ok(_) => {}
+            Err(_) => write_atomic(&marker, mode.as_bytes())?,
+        }
         Ok(Store { dir: dir.to_path_buf() })
     }
     fn read<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T> {
@@ -190,38 +390,36 @@ impl Store {
         self.write("rate.json", r)
     }
 
-    pub fn new_invoice(&self, address: &str, zats: u64, description: &str) -> Result<Invoice> {
-        self.new_invoice_with(address, zats, description, None, vec![])
-    }
-
-    /// Счёт; `kzt` = (цена в ₸, курс), если он выставлен в тенге.
-    pub fn new_invoice_with(
-        &self,
-        address: &str,
-        zats: u64,
-        description: &str,
-        kzt: Option<(u64, u64)>,
-        items: Vec<Line>,
-    ) -> Result<Invoice> {
+    /// Новый счёт с первой версией `q` (её номер и время выставления ставятся здесь).
+    pub fn new_invoice(&self, address: &str, description: &str, mut q: Quote, items: Vec<Line>, now: u64) -> Result<Invoice> {
         let description = description.trim();
         let description = if description.is_empty() { "оплата" } else { description };
         if description.chars().count() > 80 {
             bail!("описание слишком длинное (до 80 символов)");
         }
+        q.v = 1;
+        q.issued = now;
         let inv = Invoice {
             id: new_id(),
-            zats,
+            zats: q.zats,
             description: description.to_string(),
             address: address.to_string(),
-            created: now(),
+            created: now,
             status: Status::Open,
             paid_zats: 0,
             txids: vec![],
             confirmed: false,
             paid_at: None,
-            kzt: kzt.map(|k| k.0),
-            rate: kzt.map(|k| k.1),
+            kzt: q.kzt,
+            rate: q.rate,
             items,
+            version: 1,
+            quotes: vec![q],
+            payments: vec![],
+            cancelled: false,
+            paid_version: None,
+            late: false,
+            extra_zats: 0,
         };
         let mut all = self.invoices()?;
         all.push(inv.clone());
@@ -266,10 +464,16 @@ pub fn pct(s: &str) -> String {
 mod tests {
     use super::*;
 
+    fn quote(zats: u64, kzt: Option<u64>, expires: Option<u64>) -> Quote {
+        Quote { v: 1, zats, kzt, rate: kzt.map(|k| k * 100_000_000 / zats), rate_at: Some(0), issued: 0, expires }
+    }
     fn inv(id: &str, zats: u64) -> Invoice {
+        inv_q(id, quote(zats, None, None))
+    }
+    fn inv_q(id: &str, q: Quote) -> Invoice {
         Invoice {
             id: id.into(),
-            zats,
+            zats: q.zats,
             description: "латте".into(),
             address: crate::address::demo_address(1),
             created: 0,
@@ -278,9 +482,16 @@ mod tests {
             txids: vec![],
             confirmed: false,
             paid_at: None,
-            kzt: None,
-            rate: None,
+            kzt: q.kzt,
+            rate: q.rate,
             items: vec![],
+            version: 1,
+            quotes: vec![q],
+            payments: vec![],
+            cancelled: false,
+            paid_version: None,
+            late: false,
+            extra_zats: 0,
         }
     }
     fn tx(id: &str, zats: u64, memo: &str) -> Incoming {
@@ -304,6 +515,14 @@ mod tests {
         assert!(!has_tag("INV:abcd", "abc"));
         assert!(!has_tag("xINV:abc", "abc"));
         assert!(!has_tag("латте", "abc"));
+        assert_eq!(parse_tag("INV:abc латте"), Some(("abc".into(), 1)));
+        assert_eq!(parse_tag("INV:abc-2 латте"), Some(("abc".into(), 2)));
+        assert_eq!(parse_tag("inv:ABC-12"), Some(("abc".into(), 12)));
+        assert_eq!(parse_tag("INV:abc-0"), None, "версии с нуля нет");
+        assert_eq!(parse_tag("INV:abc-2x"), None);
+        assert!(has_tag("INV:abc-2", "abc") && !has_tag("INV:abc-2", "abc2"));
+        // первая метка решает: один перевод — один счёт
+        assert_eq!(parse_tag("INV:aaa INV:bbb"), Some(("aaa".into(), 1)));
     }
 
     #[test]
@@ -315,15 +534,101 @@ mod tests {
             tx("t2", 1_000_000, "INV:bbb333"),
             tx("t3", 999, "без метки"),
         ];
-        let newly = reconcile(&mut all, &incoming);
+        let newly = reconcile(&mut all, &incoming, 10);
         assert_eq!(newly, vec!["aaa222".to_string()]);
-        assert_eq!((all[0].status, all[0].paid_zats), (Status::Paid, 5_000_000));
+        assert_eq!((all[0].status, all[0].paid_zats, all[0].extra_zats), (Status::Paid, 5_000_000, 0));
         assert_eq!((all[1].status, all[1].paid_zats), (Status::Partial, 1_000_000));
         assert_eq!(all[2].status, Status::Open);
-        // доплата закрывает частичный счёт, повторная сверка не дублирует «новые»
+        // доплата закрывает частичный счёт, повторная сверка не дублирует «новые» и суммы
         let mut more = incoming.clone();
         more.push(tx("t4", 1_000_000, "доплата INV:bbb333"));
-        assert_eq!(reconcile(&mut all, &more), vec!["bbb333".to_string()]);
-        assert!(reconcile(&mut all, &more).is_empty());
+        assert_eq!(reconcile(&mut all, &more, 20), vec!["bbb333".to_string()]);
+        assert!(reconcile(&mut all, &more, 30).is_empty());
+        assert_eq!((all[1].paid_zats, all[1].payments.len()), (2_000_000, 2));
+        assert_eq!(all[0].paid_at, Some(10), "время оплаты не сдвигается при повторной сверке");
+    }
+
+    #[test]
+    fn one_tx_is_credited_to_one_invoice_only() {
+        let mut all = vec![inv("aaa222", 1_000), inv("bbb333", 1_000)];
+        reconcile(&mut all, &[tx("t1", 1_000, "INV:aaa222 и ещё INV:bbb333")], 1);
+        assert_eq!((all[0].status, all[1].status), (Status::Paid, Status::Open));
+    }
+
+    #[test]
+    fn expiry_renewal_and_late_payment_of_old_version() {
+        // 30 000 ₸ по 300 000 ₸/ZEC = 0.1 ZEC, срок до t=300
+        let mut all = vec![inv_q("ord111", quote(10_000_000, Some(30_000), Some(300)))];
+        assert!(reconcile(&mut all, &[], 100).is_empty());
+        assert_eq!(all[0].status, Status::Open);
+        assert_eq!(all[0].status_at(301), Status::Expired, "срок прошёл — QR не действует");
+        assert!(all[0].renew(quote(10_033_445, Some(30_000), Some(700)), 200).is_err(), "действующий счёт не обновить");
+        reconcile(&mut all, &[], 301);
+        assert_eq!(all[0].status, Status::Expired);
+
+        // новый курс 299 000 ₸/ZEC → версия 2 с новой суммой и новой меткой
+        all[0].renew(quote(10_033_445, Some(30_000), Some(700)), 400).unwrap();
+        let v2 = &all[0];
+        assert_eq!((v2.version, v2.zats, v2.status, v2.tag().as_str()), (2, 10_033_445, Status::Open, "INV:ord111-2"));
+        assert!(v2.uri().contains("amount=0.10033445&"), "QR и сумма из одной версии");
+        assert!(v2.memo().starts_with("INV:ord111-2 "));
+
+        // покупатель всё-таки оплатил старый QR (версия 1), касса увидела это после срока
+        let old = tx("late", 10_000_000, "INV:ord111 латте");
+        assert_eq!(reconcile(&mut all, &[old.clone()], 450), vec!["ord111".to_string()]);
+        let i = &all[0];
+        assert_eq!((i.status, i.paid_version, i.late, i.extra_zats), (Status::Paid, Some(1), true, 0));
+
+        // затем пришла и оплата новой версии — это переплата, а не вторая продажа
+        let new = tx("fresh", 10_033_445, "INV:ord111-2 латте");
+        assert!(reconcile(&mut all, &[old, new], 460).is_empty());
+        let i = &all[0];
+        assert_eq!((i.status, i.paid_version, i.paid_zats, i.extra_zats), (Status::Paid, Some(1), 20_033_445, 10_033_445));
+    }
+
+    #[test]
+    fn payment_within_grace_is_not_late_and_partial_blocks_expiry() {
+        let mut all = vec![inv_q("ord222", quote(10_000_000, Some(30_000), Some(300)))];
+        reconcile(&mut all, &[tx("t1", 10_000_000, "INV:ord222")], 300 + GRACE);
+        assert_eq!((all[0].status, all[0].late), (Status::Paid, false));
+
+        let mut all = vec![inv_q("ord333", quote(10_000_000, Some(30_000), Some(300)))];
+        reconcile(&mut all, &[tx("t1", 4_000_000, "INV:ord333")], 200);
+        reconcile(&mut all, &[tx("t1", 4_000_000, "INV:ord333")], 900);
+        assert_eq!(all[0].status_at(900), Status::Partial, "часть денег пришла — сумма не истекает");
+        assert!(all[0].renew(quote(1, Some(1), Some(1000)), 900).is_err());
+    }
+
+    #[test]
+    fn zec_invoice_never_expires_and_cancelled_shows_money() {
+        let mut all = vec![inv("zec111", 500_000)];
+        reconcile(&mut all, &[], u64::MAX / 2);
+        assert_eq!(all[0].status, Status::Open);
+        all[0].cancelled = true;
+        all[0].status = Status::Cancelled;
+        reconcile(&mut all, &[], 5);
+        assert_eq!(all[0].status, Status::Cancelled);
+        reconcile(&mut all, &[tx("t", 500_000, "INV:zec111")], 6);
+        assert_eq!((all[0].status, all[0].cancelled), (Status::Paid, true), "деньги видны даже по отменённому счёту");
+    }
+
+    #[test]
+    fn legacy_invoice_file_still_loads() {
+        let old = r#"[{"id":"abc234","zats":500000,"description":"латте","address":"utest1x","created":5,
+            "status":"paid","paid_zats":500000,"txids":["t9"],"confirmed":true,"paid_at":7,"kzt":1500,"rate":300000}]"#;
+        let mut all: Vec<Invoice> = serde_json::from_str(old).unwrap();
+        reconcile(&mut all, &[tx("t9", 500_000, "INV:abc234 латте")], 1_000_000);
+        let i = &all[0];
+        assert_eq!((i.status, i.version, i.paid_at, i.late, i.quotes.len()), (Status::Paid, 1, Some(7), false, 1));
+    }
+
+    #[test]
+    fn data_folder_belongs_to_one_mode() {
+        let dir = std::env::temp_dir().join(format!("zeckassa-m-{}", new_id()));
+        Store::open(&dir, "demo").unwrap();
+        Store::open(&dir, "demo").unwrap();
+        let e = Store::open(&dir, "zingo").err().unwrap().to_string();
+        assert!(e.contains("режима «demo»"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
