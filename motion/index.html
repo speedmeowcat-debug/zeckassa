@@ -34,6 +34,16 @@
   #subs { left: 0; right: 0; bottom: 30px; text-align: center; z-index: 60; pointer-events: none; }
   #subs span { display: inline-block; max-width: 1500px; padding: 12px 28px; border-radius: 16px; background: rgba(18,18,17,.86); color: #fff; font-size: 36px; line-height: 1.3; font-weight: 500; }
 
+  /* живая запись сайта */
+  #s4app, #s4c1, #s4c2, #s4c3, #s5cust .cfront, #s5cust .cdone { display: none !important; }
+  .win { padding: 0; overflow: hidden; border-radius: 20px; }
+  .winbar { height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); background: #fbfaf8; font-size: 18px; color: var(--ink-2); }
+  .winbar i { width: 12px; height: 12px; border-radius: 50%; background: var(--line-2); }
+  .winbar .url { margin-left: 10px; padding: 5px 16px; border-radius: 8px; background: var(--bg); font-family: var(--mono); font-size: 16px; }
+  .winbar .live { margin-left: auto; display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
+  .winbar .live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #d64533; }
+  #s5cust { width: 648px !important; height: auto !important; padding: 0 !important; }
+
   /* общие элементы */
   .mark { width: 120px; height: 120px; border-radius: 30px; background: var(--accent); display: grid; place-items: center; }
   .mark svg { width: 64px; height: 64px; fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -191,6 +201,10 @@
   <!-- 4. Кассир -->
   <section class="scene" id="s4">
     <div class="abs step will" id="s4step"><b>1</b>The cashier builds the order</div>
+    <div class="abs card win will" id="s4win" style="left:180px;top:140px;width:1560px">
+      <div class="winbar"><i></i><i></i><i></i><span class="url">zecagent-kassa-demo.vercel.app</span><span class="live">Live demo · real app</span></div>
+      <img id="liveA" alt="" style="display:block;width:1560px;height:877.5px">
+    </div>
     <div class="abs app card will" id="s4app">
       <div class="app-top">
         <div class="brand"><span class="mk"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</div>
@@ -242,6 +256,8 @@
   <section class="scene" id="s5">
     <div class="abs step will" id="s5step"><b>2</b>The customer pays</div>
     <div class="abs card will" id="s5cust" style="left:200px;top:190px;width:760px;height:800px;padding:50px;text-align:center">
+      <div class="winbar"><i></i><i></i><i></i><span class="url">…/c/<span class="liveid">k3m9qa</span></span><span class="live">Live</span></div>
+      <img id="liveB" alt="" style="display:block;width:648px;height:810px">
       <div class="cfront">
         <div class="muted" style="font-size:24px">Customer screen</div>
         <div style="margin-top:20px;font-size:28px;color:var(--ink-2)">Latte ×2, Samsa</div>
@@ -278,7 +294,7 @@
         </div>
       </div>
     </div>
-    <svg class="abs" id="s5path" style="left:0;top:0;width:1920px;height:1080px;pointer-events:none" viewBox="0 0 1920 1080"><path id="s5curve" d="M1300 600 C 1180 300, 1060 300, 960 520" fill="none" stroke="rgba(28,27,24,.22)" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round"/></svg>
+    <svg class="abs" id="s5path" style="left:0;top:0;width:1920px;height:1080px;pointer-events:none" viewBox="0 0 1920 1080"><path id="s5curve" d="M1300 600 C 1180 300, 1000 300, 860 520" fill="none" stroke="rgba(28,27,24,.22)" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round"/></svg>
     <div class="abs will" id="s5pkt" style="width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:26px;background:var(--ink);display:grid;place-items:center">
       <svg viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
     </div>
@@ -371,6 +387,8 @@
     const segs = await fetch("subs.json").then((r) => (r.ok ? r.json() : fetch("voiceover.json").then((r) => r.json()).then((v) => v.segments)));
     window.setCues(buildCues(segs));
   }
+  const live = await fetch("live/live.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (live) window.setLive(live, "live/");
 </script>
 <script>
 "use strict";
@@ -468,6 +486,26 @@ function subsAt(t) {
   box.style.opacity = Math.min(P(t, c.start, 0.12), 1 - P(t, c.end - 0.12, 0.12));
 }
 
+// ---------------------------------------------------------------- живая запись
+// Кадры записи сайта (record.mjs): для момента t берём последний кадр, появившийся к этому времени.
+let LIVE = null;
+window.setLive = (live, base) => {
+  LIVE = live; LIVE.base = base;
+  // номер и сумма счёта в анимации — те же, что в записи
+  const tw = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) n.data = n.data.replaceAll("k3m9qa", live.id).replaceAll("0.01223258", live.zec);
+};
+function liveFrame(key, img, t) {
+  if (!LIVE) return null;
+  const rec = LIVE[key], rt = t - rec.start;
+  let name = rec.frames[0][1];
+  for (const [ft, f] of rec.frames) { if (ft <= rt) name = f; else break; }
+  const src = LIVE.base + name;
+  if (img.getAttribute("src") === src) return null;
+  img.src = src;
+  return img.decode().catch(() => {});
+}
+
 // ---------------------------------------------------------------- сцены
 const MENU = [["Latte", 1500], ["Cappuccino", 1400], ["Americano", 1100], ["Milk tea", 700], ["Samsa", 800], ["Croissant", 1200], ["Beshbarmak", 3500], ["Baursak", 600]];
 const RATE = 310650;
@@ -547,54 +585,14 @@ function s3(t) {
 
 function s4(t) {
   vis($("#s4step"), t, 34.3, 61.3, { y: 16 });
-  vis($("#s4app"), t, 34.5, 61.4, { y: 60, d: 0.9, s: 0.97 });
-  // нажатия: латте, латте, самса
-  const taps = [[38.0, 0], [39.1, 0], [40.4, 4]];
-  const qty = [0, 0, 0, 0, 0, 0, 0, 0];
-  for (const [ct, i] of taps) if (t >= ct) qty[i]++;
-  dishes.forEach((d, i) => {
-    const last = taps.filter((x) => x[1] === i && t >= x[0]).map((x) => x[0]).pop();
-    const pulse = last ? 1 - P(t, last, 0.35) : 0;
-    d.style.borderColor = qty[i] ? "var(--accent)" : "var(--line)";
-    d.style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(pulse))})`;
-    const q = $(".q", d); q.style.display = qty[i] ? "grid" : "none"; q.textContent = qty[i];
-  });
-  const lines = MENU.map(([n, p], i) => [n, p, qty[i]]).filter((x) => x[2]);
-  $("#s4lines").innerHTML = lines.map(([n, p, q]) => `<div class="ln"><span>${n}${q > 1 ? " ×" + q : ""}</span><b>${fmt(p * q)} ₸</b></div>`).join("");
-  const total = lines.reduce((s, [, p, q]) => s + p * q, 0);
-  const shown = $("#s4tot");
-  const prev = [0, 1500, 3000, 3800];
-  const step = taps.filter((x) => t >= x[0]).length;
-  const from = prev[Math.max(0, step - 1)], last = step ? taps[step - 1][0] : 0;
-  const v = step ? lerp(from === total ? 0 : from, total, E.o3(P(t, last, 0.5))) : 0;
-  shown.textContent = fmt(step === 1 ? lerp(0, 1500, E.o3(P(t, last, 0.5))) : v) + " ₸";
-  $("#s4totz").textContent = total ? "≈ " + (total / RATE).toFixed(4) + " ZEC" : "";
-  const ord = $("#s4order"); ord.style.opacity = E.o3(P(t, 38.05, 0.4)); ord.style.transform = `translateY(${20 * (1 - E.o3(P(t, 38.05, 0.4)))}px)`;
-  // правая карточка: пусто → подтверждение → счёт
-  const conf = $("#s4conf"), inv = $("#s4inv"), empty = $("#s4empty");
-  empty.style.opacity = 1 - P(t, 45.2, 0.3);
-  const kc = vis(conf, t, 45.3, 54.3, { y: 20, d: 0.6, oy: -10, od: 0.35 });
-  vis(inv, t, 54.6, 1e9, { y: 20, d: 0.6 });
-  $("#s4age").textContent = Math.floor(3 + Math.max(0, t - 45.3)) + " s ago";
-  qrReveal("s4qr", E.io(P(t, 55.2, 1.6)));
-  $("#s4timer").textContent = "Amount valid for " + mmss(300 - Math.max(0, t - 55));
-  $("#s4go").style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 45) / 0.15))})`;
-  $("#s4ok").style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 54) / 0.15))})`;
-  const c1 = $("#s4c1"), c2 = $("#s4c2"), c3 = $("#s4c3");
-  c1.textContent = "Live CoinGecko rate, under a minute old"; c2.textContent = "The amount is locked for 5 minutes"; c3.textContent = "ZIP-321 link, invoice number in the memo";
-  // правый край подсказки стоит у левого края карточки (1095 px), стрелка смотрит на строку
-  for (const c of [c1, c2, c3]) { c.style.left = "auto"; c.style.right = "844px"; }
-  // подсказки стоят слева от карточки и указывают стрелкой на нужную строку
-  vis(c1, t, 47.2, 53.4, { x: -30, y: 0 }); c1.style.top = "420px";
-  vis(c2, t, 49.4, 53.5, { x: -30, y: 0 }); c2.style.top = "524px";
-  vis(c3, t, 57.0, 61.2, { x: -30, y: 0 }); c3.style.top = "300px";
-  cursorPath = [[36.4, 1000, 1080], [37.7, 374, 353], [38.6, 374, 353], [39.1, 374, 353], [39.9, 653, 501], [40.4, 653, 501], [44.4, 653, 952], [45, 653, 952], [53.3, 1386, 932], [54, 1386, 932], [55.5, 1600, 1100]];
-  clicks = [38.0, 39.1, 40.4, 45.0, 54.0];
+  vis($("#s4win"), t, 34.5, 61.4, { y: 60, d: 0.9, s: 0.97 });
+  return liveFrame("a", $("#liveA"), t);
 }
 
 function s5(t) {
   vis($("#s5step"), t, 62.3, 91.3, { y: 16 });
   vis($("#s5cust"), t, 62.4, 91.4, { y: 50, d: 0.8 });
+  const live = liveFrame("b", $("#liveB"), t);
   qrReveal("s5qr", 1); qrReveal("s5qr2", 1);
   vis($("#s5phone"), t, 63.6, 79.4, { x: 200, y: 0, d: 1.0, ox: 260, oy: 0, od: 0.7 });
   const scanY = 216 + 270 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * clamp((t - 65.4) / 1.4)));
@@ -623,6 +621,7 @@ function s5(t) {
   $("#s5blk").textContent = t < 85.5 ? "waiting for block" : "confirmed in a block";
   $("#s5blk").style.color = t < 85.5 ? "var(--accent-ink)" : "var(--green)";
   cursorPath = [];
+  return live;
 }
 
 function s6(t) {
@@ -703,17 +702,19 @@ function s10(t) {
 // Переход между сценами: короткая шторка цвета следующей сцены, без резкой склейки.
 function render(t) {
   t = clamp(t, 0, DURATION - 1 / FPS);
+  let pending = null;
   for (const s of SCENES) {
     const el = $("#" + s.id);
     const on = t >= s.a && t < s.b;
     el.style.display = on ? "block" : "none";
-    if (on) s.r(t);
+    if (on) pending = s.r(t) || pending;
   }
   if (t < 34 || t >= 62) { cursorPath = []; clicks = []; }
   cursorAt(t);
   subsAt(t);
   // финальное затухание
   stage.style.filter = t > DURATION - 0.8 ? `brightness(${1 - P(t, DURATION - 0.8, 0.8)})` : "";
+  return pending; // рендер ждёт, пока кадр записи декодируется
 }
 window.render = render;
 window.DURATION = DURATION;

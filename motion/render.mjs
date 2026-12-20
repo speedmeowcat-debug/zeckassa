@@ -28,6 +28,11 @@ await page.goto(pathToFileURL(join(here, "index.html")).href + "?render=1");
 await page.evaluate(() => document.fonts.ready);
 const { fps, duration } = await page.evaluate(() => ({ fps: window.FPS, duration: window.DURATION }));
 const to = Number(argv[2] || duration);
+const liveFile = join(here, "live", "live.json");
+if (existsSync(liveFile)) {
+  await page.evaluate(([l, base]) => window.setLive(l, base), [JSON.parse(readFileSync(liveFile, "utf8")), pathToFileURL(join(here, "live")).href + "/"]);
+  console.log("живая запись сайта: motion/live");
+}
 if (subs) {
   const file = join(here, "subs.json");
   const segs = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : JSON.parse(readFileSync(join(here, "voiceover.json"), "utf8")).segments;
