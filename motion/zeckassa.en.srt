@@ -175,16 +175,16 @@ It only receives money; ask it to send funds,
 and it refuses.
 
 45
-00:02:21,200 --> 00:02:23,389
-Every rule is enforced in code:
+00:02:21,200 --> 00:02:23,729
+It can even run on a viewing key alone:
 
 46
-00:02:23,389 --> 00:02:25,578
-fresh rates, expiring QR codes,
+00:02:23,729 --> 00:02:26,711
+it sees every payment, but can never spend it.
 
 47
-00:02:25,578 --> 00:02:29,320
-one transaction per invoice, shielded addresses only.
+00:02:26,711 --> 00:02:28,980
+And every rule is enforced in code.
 
 48
 00:02:32,600 --> 00:02:35,889
