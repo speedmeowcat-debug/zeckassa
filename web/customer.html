@@ -92,7 +92,7 @@
       <div class="ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></div>
       <p class="thanks" id="thanks">Спасибо, оплачено</p>
       <p class="desc" id="paidDesc"></p>
-      <a class="back-btn" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Вернуться к кассе</a>
+      <a class="back-btn" href="/" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Вернуться к кассе</a>
     </div>
   </div>
 </div>
@@ -101,10 +101,13 @@
 const id = decodeURIComponent(location.pathname.split("/").pop());
 const $ = (s) => document.querySelector(s);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
-// Экран открыт кнопкой из кассы — «Вернуться к кассе» закрывает окно; открыт напрямую — переходит на кассу.
+// «Вернуться к кассе» — только в окне, открытом кнопкой из кассы: закрывает это окно.
+// Гость, открывший экран по ссылке, кнопки в кассу не видит.
+$(".back-btn").hidden = !(window.opener && !window.opener.closed);
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".back-btn")) return;
-  if (window.opener && !window.opener.closed) { e.preventDefault(); window.close(); }
+  e.preventDefault();
+  window.close();
 });
 // Адрес и баланс кассы этому экрану не нужны: спрашиваем только, демо ли это.
 fetch("/api/mode").then((r) => r.json()).then((s) => { $("#demoMark").hidden = !s.demo; }).catch(() => {});

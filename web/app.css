@@ -211,6 +211,9 @@ h2 { margin: 32px 0 12px; font-size: 18px; font-weight: 600; }
 .t-actions { margin-top: auto; padding-top: 20px; display: flex; gap: 8px; }
 .t-actions.center { justify-content: center; }
 .push { margin-left: auto; }
+.t-pay { display: flex; justify-content: center; margin-top: 16px; }
+.t-pay:has(> [hidden]) { display: none; }
+.t-pay + .t-actions { padding-top: 16px; }
 
 /* подтверждение суммы */
 .facts { margin: 16px 0 0; padding: 4px 0; display: grid; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
