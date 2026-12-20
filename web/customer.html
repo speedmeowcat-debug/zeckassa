@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Оплата — ZecKassa</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <style>
   /* Экран покупателя: планшет или второй монитор, повёрнутый к клиенту. Сумма, QR и результат. */
   :root { --ease: cubic-bezier(.22,.8,.2,1); --spring: cubic-bezier(.34,1.4,.64,1); --bg: #f6f5f2; --card: #fff; --line: rgba(28,27,24,.09); --line-2: rgba(28,27,24,.16); --text: #1c1b18; --text-2: #5f5d57; --text-3: #706d66; --accent: #f4b728; --accent-ink: #8a5d00; --green: #1f8a57; --green-bg: #e6f4ec; }
@@ -65,6 +62,7 @@
     border: 1px solid var(--line-2); background: var(--card); color: var(--text-2);
     font-size: 15px; font-weight: 500; transition: background-color .15s, color .15s;
   }
+  .back-btn[hidden] { display: none; }
   .back-btn:hover { background: #f1f0ec; color: var(--text); }
   .back-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .back-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -92,9 +90,9 @@
     </div>
     <div class="done" aria-live="polite">
       <div class="ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></div>
-      <p class="thanks">Спасибо, оплачено</p>
+      <p class="thanks" id="thanks">Спасибо, оплачено</p>
       <p class="desc" id="paidDesc"></p>
-      <a class="back-btn" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Вернуться к кассе</a>
+      <a class="back-btn" href="/" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Вернуться к кассе</a>
     </div>
   </div>
 </div>
@@ -103,17 +101,21 @@
 const id = decodeURIComponent(location.pathname.split("/").pop());
 const $ = (s) => document.querySelector(s);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
-// Экран открыт кнопкой из кассы — закрываем окно; открыт напрямую — переходим на кассу.
+// Кнопка возврата есть, только когда экран открыт кнопкой из кассы: она просто закрывает окно.
+// На экране покупателя ссылок в кассу нет.
+const opened = window.opener && !window.opener.closed;
+$(".back-btn").hidden = !opened;
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".back-btn")) return;
-  if (window.opener && !window.opener.closed) { e.preventDefault(); window.close(); }
+  e.preventDefault();
+  window.close();
 });
-fetch("/api/status").then((r) => r.json()).then((s) => { $("#demoMark").hidden = s.wallet !== "demo"; }).catch(() => {});
+// Адрес и баланс кассы этому экрану не нужны: спрашиваем только, демо ли это.
+fetch("/api/mode").then((r) => r.json()).then((s) => { $("#demoMark").hidden = !s.demo; }).catch(() => {});
 let rate = 0;
 fetch("/api/menu").then((r) => r.json()).then((m) => { rate = (m.rate && m.rate.kzt_per_zec) || 0; }).catch(() => {});
 const approx = (zec) => (rate ? "≈ " + fmtKzt(Number(zec) * rate) : "");
 
-let timer;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 $("#qr").addEventListener("load", (e) => e.currentTarget.classList.add("ready"));
 /** Меняет содержимое карточки и плавно подгоняет её высоту. */
@@ -126,19 +128,25 @@ function morph(change) {
 function gone(text) {
   const back = document.querySelector(".done .back-btn").cloneNode(true);
   morph(() => $("#card").replaceChildren(Object.assign(document.createElement("p"), { className: "gone", textContent: text }), back));
-  clearInterval(timer);
+  clearInterval(poll);
 }
 // Всё приходит с кассы: сумма, версия, адрес QR и срок. Экран только показывает.
-let shownQr = "", deadline = 0, failures = 0;
+let shownQr = "", deadline = 0, failures = 0, seq = 0;
 const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
 function renderTimer() {
   if (!$("#timer")) return; // карточка уже заменена: счёт отменён или не найден
   const left = deadline ? Math.max(0, Math.round((deadline - Date.now()) / 1000)) : 0;
   $("#timer").textContent = deadline && left > 0 ? "Сумма действует ещё " + mmss(left) : "";
+  // срок вышел: QR прячем сразу, даже если связи с кассой нет
+  if (deadline && left === 0) {
+    deadline = 0;
+    morph(() => { $("#payBox").hidden = true; $("#expired").hidden = false; $("#waitText").textContent = "Ждём новый счёт"; });
+  }
 }
 setInterval(renderTimer, 1000);
 async function tick() {
   let inv, r;
+  const my = ++seq;
   try {
     r = await fetch("/api/invoices/" + encodeURIComponent(id));
     inv = await r.json();
@@ -146,6 +154,7 @@ async function tick() {
     if (++failures > 5) $("#waitText").textContent = "Нет связи с кассой";
     return;
   }
+  if (my !== seq) return; // пришёл поздний ответ: новее уже показан
   if (r.status === 404) return gone("Счёт не найден");
   if (!r.ok) return;
   failures = 0;
@@ -156,7 +165,16 @@ async function tick() {
   else { sum.replaceChildren(inv.amount + " ", Object.assign(document.createElement("small"), { textContent: "ZEC" })); $("#sub").textContent = approx(inv.amount); }
   $("#paidDesc").textContent = inv.description + ", " + (inv.kzt ? fmtKzt(inv.kzt) : inv.amount + " ZEC");
   if (inv.status === "cancelled") return gone("Счёт отменён");
-  if (inv.status === "paid") { deadline = 0; renderTimer(); morph(() => $("#card").classList.add("paid")); clearInterval(timer); return; }
+  // Оплата видна сразу, но до блока пишем это честно и продолжаем спрашивать кассу.
+  if (inv.status === "paid") {
+    deadline = 0;
+    renderTimer();
+    $("#thanks").textContent = inv.confirmed ? "Спасибо, оплачено" : "Платёж получен, ждём подтверждения сети";
+    if (!$("#card").classList.contains("paid")) morph(() => $("#card").classList.add("paid"));
+    if (inv.confirmed) clearInterval(poll);
+    return;
+  }
+  if ($("#card").classList.contains("paid")) morph(() => $("#card").classList.remove("paid")); // платёж пропал из кошелька
 
   const expired = inv.status === "expired";
   morph(() => {
@@ -175,7 +193,7 @@ async function tick() {
   renderTimer();
 }
 tick();
-timer = setInterval(tick, 2000);
+const poll = setInterval(tick, 2000);
 </script>
 </body>
 </html>

@@ -129,7 +129,17 @@ async fn same_site_only(req: axum::extract::Request, next: axum::middleware::Nex
             return (StatusCode::FORBIDDEN, Json(json!({ "error": "запрос не со страницы кассы" }))).into_response();
         }
     }
-    next.run(req).await
+    let api = req.uri().path().starts_with("/api/");
+    let mut res = next.run(req).await;
+    // Кассу нельзя встроить в чужую страницу, ответы API не кэшируются, ссылки не передают адрес кассы.
+    let hs = res.headers_mut();
+    hs.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    hs.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    hs.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    if api {
+        hs.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    }
+    res
 }
 
 pub fn router(agent: Arc<Agent>) -> Router {
@@ -138,6 +148,8 @@ pub fn router(agent: Arc<Agent>) -> Router {
         .route("/app.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], CSS) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], JS) }))
         .route("/api/status", get(|State(a): Ap| async move { blocking(&a, |a| a.status()).await }))
+        // экрану покупателя адрес и баланс кассы не нужны: только «демо или настоящий кошелёк»
+        .route("/api/mode", get(|State(a): Ap| async move { blocking(&a, |a| Ok(json!({ "demo": a.is_demo() }))).await }))
         .route(
             "/api/understand",
             post(|State(a): Ap, Json(r): Json<TextReq>| async move {

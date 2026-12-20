@@ -274,7 +274,8 @@ function settle(inv, t) {
   const sums = {};
   let done = null;
   for (const p of [...ps].sort((a, b) => a.seen - b.seen)) {
-    const v = quoteOf(inv, p.v) ? p.v : inv.version;
+    const v = p.v; // метка несуществующей версии к оплате не засчитывается
+    if (!quoteOf(inv, v)) continue;
     sums[v] = (sums[v] || 0) + p.zats;
     if (!done && sums[v] >= quoteOf(inv, v).zats) done = [v, p.seen];
   }
@@ -285,8 +286,10 @@ function settle(inv, t) {
     inv.extra_zats = inv.paid_zats - q.zats;
     inv.late = !!(q.expires && done[1] > q.expires + GRACE);
     if (!wasPaid) inv.paid_at = t;
-  } else if (ps.length) inv.status = "partial";
-  else inv.status = inv.cancelled ? "cancelled" : "open";
+  } else {
+    inv.paid_version = null; inv.extra_zats = 0; inv.late = false; inv.paid_at = null;
+    inv.status = ps.length ? "partial" : inv.cancelled ? "cancelled" : "open";
+  }
   if (inv.status === "open" && active(inv).expires && t > active(inv).expires) inv.status = "expired";
   return inv.status === "paid" && !wasPaid;
 }
@@ -299,9 +302,13 @@ function reconcile(invoices, incoming) {
     used.add(x.txid);
     (byId[tg[0]] = byId[tg[0]] || []).push([x, tg[1]]);
   }
+  // txid, уже засчитанный одному счёту, другому не засчитывается
+  const owner = {};
+  for (const inv of invoices) for (const p of inv.payments || []) owner[p.txid] = inv.id;
   for (const inv of invoices) {
     ensureQuotes(inv);
     for (const [x, v] of byId[inv.id.toLowerCase()] || []) {
+      if (owner[x.txid] && owner[x.txid] !== inv.id) continue;
       const p = inv.payments.find((p) => p.txid === x.txid);
       if (p) p.confirmed = x.confirmed;
       else inv.payments.push({ txid: x.txid, zats: x.zats, v, seen: t, confirmed: x.confirmed });
@@ -523,6 +530,7 @@ async function route(method, path, body, query) {
   if (path === "/api/menu") await rateIfStale(RATE_EVERY);
   let m;
   const get = method === "GET", post = method === "POST";
+  if (get && path === "/api/mode") return { demo: true };
   if (get && path === "/api/status") return withState((st) => ({
     wallet: "demo", network: "testnet", address: st.wallet.address, address_short: short(st.wallet.address),
     balance: fmtZec(st.wallet.balance), llm: false,

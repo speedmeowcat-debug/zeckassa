@@ -298,17 +298,37 @@ function renderTimer() {
   const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
   t.textContent = left > 0 ? "Сумма действует ещё " + mmss(left) : "Срок вышел, проверяю…";
   t.classList.toggle("soon", left <= 60);
-  if (left === 0) { deadline = 0; refreshInvoice(); }
+  if (left === 0) {
+    // срок вышел: QR, ссылку и имитацию убираем сразу, не дожидаясь ответа кассы
+    deadline = 0;
+    const box = $("#invQrBox");
+    if (!box.hidden) shrink(box, () => { box.hidden = true; });
+    $("#copyLink").hidden = true;
+    $("#simulate").hidden = true;
+    refreshInvoice();
+  }
 }
 
+let invSeq = 0;
 async function refreshInvoice() {
-  if (!current || current.pane !== "invoice") return;
-  const id = current.id;
+  if (!current || (current.pane !== "invoice" && current.pane !== "paid")) return;
+  const id = current.id, my = ++invSeq;
   try {
     const fresh = await api("/api/invoices/" + encodeURIComponent(id));
-    if (!current || current.id !== id) return;
-    if (fresh.status === "paid") { clearInterval(invPoll); clearInterval(tick); showPaid(fresh); loadStatus(); loadActivity(); }
-    else renderInvoice(fresh);
+    if (!current || current.id !== id || my !== invSeq) return; // поздний ответ не затирает новый
+    if (fresh.status === "paid") {
+      if (current.pane !== "paid") { clearInterval(tick); showPaid(fresh); loadStatus(); loadActivity(); }
+      else $("#dnTx").textContent = paidTx(fresh);
+      // до блока продолжаем спрашивать: «ждём блок» сменится сам
+      if (fresh.confirmed) clearInterval(invPoll);
+    } else if (current.pane === "paid") {
+      // платёж пропал из кошелька, касса больше его не видит: снова показываем счёт
+      current.pane = "invoice";
+      renderInvoice(fresh);
+      setPane("invoice");
+      tick = setInterval(renderTimer, 1000);
+      loadActivity();
+    } else renderInvoice(fresh);
   } catch (_) { /* сеть моргнула — следующий тик */ }
 }
 
@@ -317,7 +337,11 @@ function showInvoice(inv) {
   clearInterval(invPoll);
   clearInterval(tick);
   current = { pane: "invoice", id: inv.id };
-  if (inv.status === "paid") return showPaid(inv);
+  if (inv.status === "paid") {
+    showPaid(inv);
+    if (!inv.confirmed) invPoll = setInterval(refreshInvoice, 2000);
+    return;
+  }
   const fresh = $("#invQr").dataset.for !== inv.id;
   if (fresh) { $("#invQr").dataset.src = ""; $("#invQrBox").hidden = !inv.qr; $("#invExpired").hidden = true; }
   renderInvoice(inv);
@@ -327,7 +351,9 @@ function showInvoice(inv) {
   invPoll = setInterval(refreshInvoice, 2000);
   tick = setInterval(renderTimer, 1000);
 }
+const paidTx = (inv) => inv.txid ? "Платёж " + short(inv.txid) + (inv.paid_at ? ", " + clock(inv.paid_at) : "") + (inv.confirmed ? ", в блоке" : ", ждём блок") : "";
 function showPaid(inv) {
+  current = { pane: "paid", id: inv.id };
   const notes = [];
   if (inv.late) notes.push("Оплата пришла после срока счёта: покупатель заплатил сумму версии " + inv.paid_version + " по курсу на момент её выставления");
   if (inv.extra_amount) notes.push("Пришло больше нужного на " + inv.extra_amount + " ZEC " + approx(inv.extra_amount) + ": верни разницу покупателю");
@@ -340,7 +366,7 @@ function showPaid(inv) {
     zec: inv.paid_version && inv.paid_version !== inv.version ? inv.paid_amount : inv.amount,
     kzt: inv.kzt,
     sub: cap(inv.description),
-    tx: inv.txid ? "Платёж " + short(inv.txid) + (inv.paid_at ? ", " + clock(inv.paid_at) : "") + (inv.confirmed ? "" : ", ждём блок") : "",
+    tx: paidTx(inv),
     link: wallet.wallet === "zingo" && inv.txid ? "https://testnet.zcashexplorer.app/transactions/" + inv.txid : null,
     next: "Новый счёт",
   });
@@ -385,7 +411,8 @@ function renderAge() {
   $("#cfAge").textContent = ageText(quote.rate_age + Math.round((Date.now() - quote.got) / 1000));
 }
 $("#cfGo").addEventListener("click", async () => {
-  if (!quote || (!quote.invoice && quote.cart !== cartKey())) return;
+  // заказ из меню подтверждаем, только если корзина не менялась; фразу — всегда
+  if (!quote || (quote.cart != null && quote.cart !== cartKey())) return;
   const btn = $("#cfGo"), q = quote;
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
@@ -394,7 +421,7 @@ $("#cfGo").addEventListener("click", async () => {
       ? await api("/api/invoices/" + encodeURIComponent(q.invoice) + "/renew", { quote_id: q.id })
       : await api("/api/checkout", { quote_id: q.id });
     if (out.type === "stale") return showQuote({ ...out.quote, cart: q.cart }, true);
-    if (!q.invoice) { order.clear(); renderMenuGrid(); renderOrder(); }
+    if (q.cart != null) { order.clear(); renderMenuGrid(); renderOrder(); }
     quote = null;
     showInvoice(out.invoice);
     loadActivity();
@@ -465,6 +492,8 @@ async function run(text) {
     if (out.type === "invoice") { showInvoice(out.invoice); refresh(); }
     else if (out.type === "quote") showQuote(out.quote);
     q.value = "";
+    clearTimeout(hintTimer);
+    hintSeq++; // запоздавшая подсказка к старой фразе не вернётся
     renderUnderstood(null);
   } catch (e) {
     go("kassa");
@@ -677,7 +706,7 @@ const cartKey = () => JSON.stringify([...order]);
 const cartItems = () => [...order].map(([id, qty]) => ({ id, qty }));
 let requoteTimer = null, quoteSeq = 0;
 function syncQuote() {
-  if (!quote || quote.invoice || !current || current.pane !== "confirm" || quote.cart === cartKey()) return;
+  if (!quote || quote.cart == null || !current || current.pane !== "confirm" || quote.cart === cartKey()) return;
   clearTimeout(requoteTimer);
   if (!order.size) { quote = null; resetTicket(); return; }
   $("#cfGo").disabled = true;

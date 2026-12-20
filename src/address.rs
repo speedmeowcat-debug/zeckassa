@@ -111,10 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn names_are_not_addresses() {
-    }
-
-    #[test]
     fn short_form() {
         let s = short(&demo_address(1));
         assert!(s.starts_with("utest1") && s.contains('…'));

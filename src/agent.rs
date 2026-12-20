@@ -417,6 +417,10 @@ impl Agent {
         Ok(i.uri())
     }
 
+    pub fn is_demo(&self) -> bool {
+        self.w().kind() == "demo"
+    }
+
     pub fn status(&self) -> Result<StatusView> {
         let mut w = self.w();
         let address = w.address()?;
@@ -504,15 +508,20 @@ impl Agent {
 
     pub fn menu(&self) -> Result<MenuView> {
         let _g = self.lock_files();
-        let products = match self.store.menu()? {
+        let products = self.products()?;
+        Ok(MenuView { products, rate: self.display_rate()? })
+    }
+
+    /// Меню из файла. Вызывать под lock_files: чтение и запись — одна операция.
+    fn products(&self) -> Result<Vec<Product>> {
+        Ok(match self.store.menu()? {
             Some(p) => p,
             None => {
                 let p = shop::seed_menu();
                 self.store.save_menu(&p)?;
                 p
             }
-        };
-        Ok(MenuView { products, rate: self.display_rate()? })
+        })
     }
 
     pub fn add_product(&self, name: &str, kzt: u64) -> Result<MenuView> {
@@ -523,8 +532,8 @@ impl Agent {
         if kzt == 0 || kzt > 10_000_000 {
             bail!("цена в тенге: от 1 до 10 000 000");
         }
-        let mut m = self.menu()?.products;
         let _g = self.lock_files();
+        let mut m = self.products()?;
         m.push(Product { id: crate::store::new_id(), name: name.to_string(), kzt });
         self.store.save_menu(&m)?;
         drop(_g);
@@ -532,8 +541,8 @@ impl Agent {
     }
 
     pub fn remove_product(&self, id: &str) -> Result<MenuView> {
-        let mut m = self.menu()?.products;
         let _g = self.lock_files();
+        let mut m = self.products()?;
         m.retain(|p| p.id != id);
         self.store.save_menu(&m)?;
         drop(_g);
@@ -545,6 +554,7 @@ impl Agent {
             bail!("курс должен быть от 1 000 до 1 000 000 000 ₸ за 1 ZEC");
         }
         let r = Rate { kzt_per_zec, updated: self.now(), source: source.to_string() };
+        let _g = self.lock_files();
         self.store.save_rate(&r)?;
         Ok(r)
     }

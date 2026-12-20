@@ -59,7 +59,18 @@ pub struct Payment {
     /// Когда касса впервые увидела перевод.
     pub seen: u64,
     pub confirmed: bool,
+    /// Сколько сверок подряд кошелёк не показал этот неподтверждённый перевод.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missed: u32,
 }
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Неподтверждённый перевод, которого кошелёк не видит столько сверок подряд, больше не засчитан:
+/// он мог не попасть в блок. Одна пустая сверка платёж не снимает.
+pub const MISSED_LIMIT: u32 = 5;
 
 fn one() -> u32 {
     1
@@ -203,7 +214,11 @@ impl Invoice {
         let mut sums: BTreeMap<u32, u64> = BTreeMap::new();
         let mut done: Option<(u32, u64)> = None;
         for p in &order {
-            let v = if self.quote(p.v).is_some() { p.v } else { self.version };
+            // перевод с меткой несуществующей версии к оплате не засчитываем: только в «пришло»
+            let v = p.v;
+            if self.quote(v).is_none() {
+                continue;
+            }
             let s = sums.entry(v).or_default();
             *s += p.zats;
             if done.is_none() && *s >= self.quote(v).map_or(u64::MAX, |q| q.zats) {
@@ -221,9 +236,19 @@ impl Invoice {
                     self.paid_at = Some(now);
                 }
             }
-            None if !self.payments.is_empty() => self.status = Status::Partial,
             None => {
-                self.status = if self.cancelled { Status::Cancelled } else { Status::Open };
+                // и если оплата пропала (перевод не попал в блок): счёт снова ждёт денег
+                self.paid_version = None;
+                self.extra_zats = 0;
+                self.late = false;
+                self.paid_at = None;
+                self.status = if !self.payments.is_empty() {
+                    Status::Partial
+                } else if self.cancelled {
+                    Status::Cancelled
+                } else {
+                    Status::Open
+                };
             }
         }
         if self.status == Status::Open && self.expires().is_some_and(|e| now > e) {
@@ -296,15 +321,29 @@ pub fn reconcile(invoices: &mut [Invoice], incoming: &[Incoming], now: u64) -> V
             }
         }
     }
+    // txid, уже засчитанный одному счёту, другому не засчитывается и в следующих сверках
+    let owner: std::collections::HashMap<String, String> =
+        invoices.iter().flat_map(|i| i.payments.iter().map(|p| (p.txid.clone(), i.id.clone()))).collect();
+    let visible: std::collections::HashSet<&str> = incoming.iter().map(|t| t.txid.as_str()).collect();
     let mut newly = vec![];
     for inv in invoices.iter_mut() {
         inv.ensure_quotes();
         for (t, v) in by_id.get(&inv.id).into_iter().flatten() {
+            if owner.get(&t.txid).is_some_and(|o| o != &inv.id) {
+                continue;
+            }
             match inv.payments.iter_mut().find(|p| p.txid == t.txid) {
-                Some(p) => p.confirmed = t.confirmed,
-                None => inv.payments.push(Payment { txid: t.txid.clone(), zats: t.zats, v: *v, seen: now, confirmed: t.confirmed }),
+                Some(p) => {
+                    p.confirmed = t.confirmed;
+                    p.missed = 0;
+                }
+                None => inv.payments.push(Payment { txid: t.txid.clone(), zats: t.zats, v: *v, seen: now, confirmed: t.confirmed, missed: 0 }),
             }
         }
+        for p in inv.payments.iter_mut().filter(|p| !p.confirmed && !visible.contains(p.txid.as_str())) {
+            p.missed += 1;
+        }
+        inv.payments.retain(|p| p.confirmed || p.missed < MISSED_LIMIT);
         if inv.settle(now) {
             newly.push(inv.id.clone());
         }
@@ -313,7 +352,10 @@ pub fn reconcile(invoices: &mut [Invoice], incoming: &[Incoming], now: u64) -> V
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
+    // своё временное имя у каждого процесса и записи: CLI и сервер не пишут в один файл
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, data).with_context(|| format!("не записывается {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("не записывается {}", path.display()))
 }
@@ -481,6 +523,44 @@ mod tests {
     }
     fn tx(id: &str, zats: u64, memo: &str) -> Incoming {
         Incoming { txid: id.into(), zats, memo: memo.into(), confirmed: true }
+    }
+
+    #[test]
+    fn vanished_unconfirmed_payment_is_uncredited() {
+        let mut list = vec![inv("abc", 100)];
+        let mut t = tx("t1", 100, "INV:abc");
+        t.confirmed = false;
+        assert_eq!(reconcile(&mut list, &[t], 1), vec!["abc".to_string()]);
+        assert_eq!(list[0].status, Status::Paid);
+        // одна-две пустые сверки платёж не снимают
+        for n in 2..MISSED_LIMIT + 1 {
+            reconcile(&mut list, &[], n as u64);
+            assert_eq!(list[0].status, Status::Paid, "сверка {n}");
+        }
+        reconcile(&mut list, &[], 99);
+        assert_eq!(list[0].status, Status::Open);
+        assert_eq!((list[0].paid_zats, list[0].paid_at), (0, None));
+        // подтверждённый перевод не снимается никогда
+        let mut list = vec![inv("abc", 100)];
+        reconcile(&mut list, &[tx("t1", 100, "INV:abc")], 1);
+        for n in 0..10 {
+            reconcile(&mut list, &[], n);
+        }
+        assert_eq!(list[0].status, Status::Paid);
+    }
+
+    #[test]
+    fn txid_and_version_are_not_credited_twice_or_guessed() {
+        // один txid сначала с меткой одного счёта, потом другого: засчитан только первому
+        let mut list = vec![inv("abc", 100), inv("xyz", 100)];
+        reconcile(&mut list, &[tx("t1", 100, "INV:abc")], 1);
+        reconcile(&mut list, &[tx("t1", 100, "INV:xyz")], 2);
+        assert_eq!((list[0].status, list[1].status), (Status::Paid, Status::Open));
+        // метка версии, которой у счёта нет, не оплачивает его
+        let mut list = vec![inv("abc", 100)];
+        reconcile(&mut list, &[tx("t2", 100, "INV:abc-3")], 1);
+        assert_eq!(list[0].status, Status::Partial);
+        assert_eq!(list[0].paid_zats, 100);
     }
 
     #[test]
