@@ -46,7 +46,7 @@
 
   /* общие элементы */
   .mark { width: 120px; height: 120px; border-radius: 30px; background: var(--accent); display: grid; place-items: center; }
-  .mark svg { width: 64px; height: 64px; fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+  .mark svg { width: 76px; height: 76px; fill: none; stroke: var(--ink); stroke-width: 2.75; stroke-linecap: round; stroke-linejoin: round; }
   .step { left: 120px; top: 84px; display: flex; align-items: center; gap: 16px; font-size: 26px; color: var(--ink-2); font-weight: 500; }
   .step b { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 22px; font-weight: 600; }
   .night .step { color: var(--night-ink-2); }
@@ -73,7 +73,7 @@
   .app-top { height: 84px; display: flex; align-items: center; gap: 28px; padding: 0 32px; border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; }
   .brand .mk { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; }
-  .brand .mk svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+  .brand .mk svg { width: 24px; height: 24px; fill: none; stroke: var(--ink); stroke-width: 2.9; stroke-linecap: round; stroke-linejoin: round; }
   .nav { display: flex; gap: 6px; font-size: 20px; color: var(--ink-2); }
   .nav span { padding: 8px 18px; border-radius: 999px; }
   .nav .on { background: var(--bg); color: var(--ink); font-weight: 500; }
@@ -156,7 +156,7 @@
 
   <!-- 1. Заставка -->
   <section class="scene" id="s1">
-    <div class="abs will" id="s1mark" style="left:900px;top:300px"><div class="mark"><svg viewBox="0 0 32 32"><path id="s1z" d="M10 10h12L10 22h12"/></svg></div></div>
+    <div class="abs will" id="s1mark" style="left:900px;top:300px"><div class="mark"><svg viewBox="0 0 32 32"><path id="s1z" d="M10.5 11H21.5L10.5 21H21.5M16 7V11M16 21V25"/></svg></div></div>
     <div class="abs will h1" id="s1name" style="left:0;width:1920px;top:460px;text-align:center;font-size:128px">ZecKassa</div>
     <div class="abs will lead" id="s1sub" style="left:0;width:1920px;top:620px;text-align:center;font-size:40px">A private point of sale for cafés on Zcash</div>
     <div class="abs" id="s1chips" style="left:0;width:1920px;top:740px;display:flex;justify-content:center;gap:20px">
@@ -207,7 +207,7 @@
     </div>
     <div class="abs app card will" id="s4app">
       <div class="app-top">
-        <div class="brand"><span class="mk"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</div>
+        <div class="brand"><span class="mk"><svg viewBox="0 0 32 32"><path d="M10.5 11H21.5L10.5 21H21.5M16 7V11M16 21V25"/></svg></span>ZecKassa</div>
         <div class="nav"><span class="on">Register</span><span>Invoices</span><span>Settings</span></div>
         <div class="rate">1 ZEC ≈ 310 650 ₸</div>
         <div class="wal"><i></i><b>2.00</b> ZEC</div>
@@ -364,7 +364,7 @@
 
   <!-- 10. Финал -->
   <section class="scene" id="s10">
-    <div class="abs will" id="s10mark" style="left:900px;top:190px"><div class="mark"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></div></div>
+    <div class="abs will" id="s10mark" style="left:900px;top:190px"><div class="mark"><svg viewBox="0 0 32 32"><path d="M10.5 11H21.5L10.5 21H21.5M16 7V11M16 21V25"/></svg></div></div>
     <div class="abs will h1" id="s10name" style="left:0;width:1920px;top:350px;text-align:center;font-size:120px">ZecKassa</div>
     <div class="abs will lead" id="s10sub" style="left:0;width:1920px;top:500px;text-align:center;font-size:38px">Prices in tenge, paid in ZEC, nothing exposed</div>
     <div class="abs will" id="s10links" style="left:0;width:1920px;top:620px;display:flex;justify-content:center;gap:20px">
@@ -549,7 +549,7 @@ const SCENES = [
 
 function s1(t) {
   const m = vis($("#s1mark"), t, 0.3, 8.2, { d: 1.0, y: 0, s: 0.6, e: E.back });
-  const z = $("#s1z"); z.style.strokeDasharray = 40; z.style.strokeDashoffset = 40 * (1 - E.io(P(t, 0.7, 1.1)));
+  const z = $("#s1z"); z.style.strokeDasharray = 60; z.style.strokeDashoffset = 60 * (1 - E.io(P(t, 0.7, 1.1)));
   $("#s1mark").style.transform += ` translateY(${-60 * E.io(P(t, 1.6, 0.9))}px)`;
   vis($("#s1name"), t, 1.8, 8.2, { d: 0.9, y: 40 });
   vis($("#s1sub"), t, 2.6, 8.25, { d: 0.9 });

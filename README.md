@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="88" alt="ZecKassa logo">
+
 # ZecKassa
 
 Касса для кафе, которая принимает оплату в Zcash. Цены в тенге, счёт в ZEC, переводы скрытые (shielded).
