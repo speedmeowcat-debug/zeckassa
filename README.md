@@ -193,7 +193,7 @@
 
 ## 8. Demo
 
-- Link to your video presentation: _ссылка на пост в теме Submission_
+- Link to your video presentation: the video (3:00) is attached to the ZecKassa post in the Submission topic, https://t.me/zcashkz/595
 - Видео: 3 минуты, на английском, с субтитрами. Середина ролика (0:34–1:32) — живая запись настоящего браузерного демо кассы; заставка и пояснения — анимация, показанные транзакции — настоящие из testnet (раздел 6). Исходники и сборка ролика — [`motion/README.md`](motion/README.md). Интерфейс кассы — на русском и казахском (для рынка Казахстана), есть и английский.
 - Link to your application (if available): браузерное демо https://zecagent-kassa-demo.vercel.app (имитация кошелька, деньги не переводятся). Настоящий testnet — локально, см. раздел 5.
 - Repository: https://github.com/speedmeowcat-debug/zeckassa
