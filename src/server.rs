@@ -107,6 +107,7 @@ struct Order {
 const INDEX: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/app.css");
 const JS: &str = include_str!("../web/app.js");
+const I18N: &str = include_str!("../web/i18n.js");
 /// Экран покупателя: второй монитор или планшет, повёрнутый к клиенту.
 const CUSTOMER: &str = include_str!("../web/customer.html");
 
@@ -147,6 +148,7 @@ pub fn router(agent: Arc<Agent>) -> Router {
         .route("/", get(|| async { Html(INDEX) }))
         .route("/app.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], CSS) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], JS) }))
+        .route("/i18n.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], I18N) }))
         .route("/api/status", get(|State(a): Ap| async move { blocking(&a, |a| a.status()).await }))
         // экрану покупателя адрес и баланс кассы не нужны: только «демо или настоящий кошелёк»
         .route("/api/mode", get(|State(a): Ap| async move { blocking(&a, |a| Ok(json!({ "demo": a.is_demo() }))).await }))

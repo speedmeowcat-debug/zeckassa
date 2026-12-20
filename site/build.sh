@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 rm -rf dist
 mkdir -p dist/vendor
-cp web/app.css web/app.js dist/
+cp web/app.css web/app.js web/i18n.js dist/
 cp site/demo-api.js dist/
 cp site/vendor/qrcode.js dist/vendor/
 DEMO='<script src="/vendor/qrcode.js"></script><script src="/demo-api.js"></script>'

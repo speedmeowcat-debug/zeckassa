@@ -28,12 +28,19 @@ function icon(name) {
 }
 const short = (t) => (!t ? "" : t.length > 18 ? t.slice(0, 8) + "…" + t.slice(-6) : t);
 const clock = (ts) => new Date(ts * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+// Казахских месяцев в браузерах часто нет («M12 20»), поэтому дату по-казахски пишем сами.
+const KZ_MONTHS = ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"];
+function day(ts, month) {
+  const d = new Date(ts * 1000);
+  if (zkLocale() === "kk-KZ") return d.getDate() + " " + KZ_MONTHS[d.getMonth()];
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month });
+}
 function ago(ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 45) return "только что";
   if (s < 3600) return Math.round(s / 60) + " мин назад";
   if (new Date(ts * 1000).toDateString() === new Date().toDateString()) return "сегодня в " + clock(ts);
-  return new Date(ts * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) + ", " + clock(ts);
+  return day(ts, "short") + ", " + clock(ts);
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const fmtKzt = (n) => Math.round(n).toLocaleString("ru-RU") + " ₸";
@@ -194,6 +201,7 @@ function route() {
   if (view === "kassa") loadMenu();
 }
 addEventListener("hashchange", route);
+addEventListener("zk-lang", route); // сменили язык: перерисовать даты в таблицах и настройках
 const go = (view) => { if (location.hash !== "#/" + view) location.hash = "#/" + view; else route(); };
 
 // ================================================================ карточка счёта
@@ -738,7 +746,7 @@ $("#orderGo").addEventListener("click", async () => {
 // ================================================================ настройки
 async function renderSettings() {
   await loadMenu();
-  const when = rate.updated ? new Date(rate.updated * 1000).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "ещё не обновлялся";
+  const when = rate.updated ? day(rate.updated, "long") + ", " + clock(rate.updated) : "ещё не обновлялся";
   $("#rateNote").textContent = "1 ZEC ≈ " + fmtKzt(rate.kzt_per_zec) + ". Источник: " + rate.source + ", " + when +
     ". Касса обновляет курс сама каждые пару минут и пересчитывает по нему цены меню.";
   const box = $("#menuTable");

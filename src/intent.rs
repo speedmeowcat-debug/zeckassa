@@ -30,7 +30,7 @@ const TRANSFER_WORDS: &[&str] = &[
     "оплат", "заплат", "плати", "скин", "кинь", "переве", "перевод", "отправ", "send", "pay", "transfer", "төле", "жібер",
     "аудар",
 ];
-const INVOICE_WORDS: &[&str] = &["выстав", "счет", "счёт", "invoice", "request", "запрос"];
+const INVOICE_WORDS: &[&str] = &["выстав", "счет", "счёт", "invoice", "request", "запрос", "шот"];
 const NOTE_MARKERS: &[&str] = &["за", "for", "на"];
 
 pub const TRANSFER_REFUSED: &str =
@@ -196,7 +196,20 @@ pub fn rules(text: &str) -> Result<Intent> {
             }
             note.join(" ")
         }
-        None => String::new(),
+        // по-казахски «за что» стоит перед «үшін»: «латте үшін 1500 тг шот»
+        None => match words.iter().position(|w| clean(w).to_lowercase() == "үшін") {
+            Some(k) => words[..k]
+                .iter()
+                .enumerate()
+                .filter(|(j, w)| {
+                    let lw = clean(w).to_lowercase();
+                    *j != amount_idx && !is_currency(&lw) && !starts_any(&lw, INVOICE_WORDS) && !lw.is_empty()
+                })
+                .map(|(_, w)| clean(w))
+                .collect::<Vec<_>>()
+                .join(" "),
+            None => String::new(),
+        },
     };
 
     Ok(Intent { amount, zats, note, source: "правила", kzt })
@@ -292,6 +305,11 @@ mod tests {
             assert!(!i.note.contains("тг") && !i.note.contains("тенге"), "{p}: {}", i.note);
         }
         assert!(rules("счёт на 0.5 тг").is_err());
+        // по-казахски
+        for p in ["латте үшін 1500 тг шот", "1500 теңгеге латте үшін шот шығар", "шот 1500 тг латте үшін"] {
+            let i = rules(p).unwrap();
+            assert_eq!((i.kzt, i.note.as_str()), (Some(1500), "латте"), "{p}");
+        }
     }
 
     #[test]

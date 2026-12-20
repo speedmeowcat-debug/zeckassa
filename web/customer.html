@@ -63,6 +63,13 @@
     font-size: 15px; font-weight: 500; transition: background-color .15s, color .15s;
   }
   .back-btn[hidden] { display: none; }
+  .lang {
+    position: fixed; top: 16px; right: 16px; height: 36px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid var(--line-2); background: var(--card); color: var(--text-2);
+    font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+  }
+  .lang:hover { color: var(--text); }
+  .lang:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .back-btn:hover { background: #f1f0ec; color: var(--text); }
   .back-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .back-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -71,6 +78,7 @@
 </style>
 </head>
 <body>
+<button class="lang" type="button" data-lang-toggle translate="no">Қаз</button>
 <div class="wrap">
   <div class="card" id="card">
     <div class="front" id="front">
@@ -96,6 +104,7 @@
     </div>
   </div>
 </div>
+<script src="/i18n.js"></script>
 <script>
 "use strict";
 const id = decodeURIComponent(location.pathname.split("/").pop());

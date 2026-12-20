@@ -65,7 +65,7 @@ function short(s) {
 // ------------------------------------------------------------------ фразы (intent.rs)
 
 const TRANSFER_WORDS = ["оплат", "заплат", "плати", "скин", "кинь", "переве", "перевод", "отправ", "send", "pay", "transfer", "төле", "жібер", "аудар"];
-const INVOICE_WORDS = ["выстав", "счет", "счёт", "invoice", "request", "запрос"];
+const INVOICE_WORDS = ["выстав", "счет", "счёт", "invoice", "request", "запрос", "шот"];
 const NOTE_MARKERS = ["за", "for", "на"];
 const TRANSFER_REFUSED = "касса только принимает оплату: переводы людям в ней не делаются. Чтобы выставить счёт, напиши например «счёт на 1500 тг за латте»";
 const TENGE = ["тг", "тенге", "теңге", "kzt", "tenge", "₸"];
@@ -186,6 +186,14 @@ function rules(text) {
   const noteWords = noteStart < 0 ? [] : ws.map((w, j) => [w, j]).slice(noteStart + 1)
     .filter(([w, j]) => j !== amountIdx && !isCurrency(clean(w).toLowerCase())).map(([w]) => clean(w)).filter((w) => w !== "");
   while (noteWords.length && ["на", "on"].includes(noteWords[noteWords.length - 1].toLowerCase())) noteWords.pop();
+  // по-казахски «за что» стоит перед «үшін»: «латте үшін 1500 тг шот»
+  const ushin = ws.findIndex((w) => clean(w).toLowerCase() === "үшін");
+  if (noteStart < 0 && ushin >= 0) {
+    ws.slice(0, ushin).forEach((w, j) => {
+      const lw = clean(w).toLowerCase();
+      if (j !== amountIdx && lw && !isCurrency(lw) && !startsAny(lw, INVOICE_WORDS)) noteWords.push(clean(w));
+    });
+  }
   return { amount: found.text, zats, note: noteWords.join(" "), source: "правила", kzt };
 }
 
