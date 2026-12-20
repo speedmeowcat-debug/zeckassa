@@ -85,7 +85,7 @@
     {
       "start": 141.2,
       "end": 151.0,
-      "text": "Every rule is enforced in code: fresh rates, expiring QR codes, one transaction per invoice, shielded addresses only."
+      "text": "It can even run on a viewing key alone: it sees every payment, but can never spend it. And every rule is enforced in code."
     },
     {
       "start": 152.6,
