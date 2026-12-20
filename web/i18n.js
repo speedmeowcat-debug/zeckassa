@@ -1,6 +1,6 @@
 "use strict";
-// Язык интерфейса: русский или казахский. Касса, экран покупателя и сервер пишут по-русски;
-// этот скрипт переводит текст на экране, когда выбран казахский. Переводятся тексты
+// Язык интерфейса: русский, казахский или английский. Касса, экран покупателя и сервер пишут
+// по-русски; этот скрипт переводит текст на экране на выбранный язык. Переводятся тексты
 // интерфейса и ответы кассы (ошибки, статусы); названия из меню и описания счетов — нет.
 // Выбор языка общий для кассы и экрана покупателя (localStorage) и переключается сразу.
 (() => {
@@ -200,21 +200,229 @@ const PATTERNS = [
   [/модель назвала сумму (\S+), но в твоей фразе её нет — отказываюсь/, "модель $1 сомасын атады, бірақ ол сөйлемде жоқ — бас тартамын"],
 ];
 
+
+// ---------------------------------------------------------------- английский
+const EXACT_EN = {
+  "Разделы": "Sections",
+  "Касса": "Register",
+  "Счета": "Invoices",
+  "Настройки": "Settings",
+  "Меню": "Menu",
+  "Очистить": "Clear",
+  "Перейти к оплате": "Go to payment",
+  "Стоимость заказа": "Order total",
+  "К оплате": "To pay",
+  "Выставить": "Create invoice",
+  "Счёт фразой": "Invoice from a phrase",
+  "Актуальный курс": "Live rate",
+  "Срок действия счёта": "Invoice valid for",
+  "Отмена": "Cancel",
+  "Обозреватель": "Explorer",
+  "Все": "All",
+  "Ждут оплаты": "Awaiting payment",
+  "Оплачены": "Paid",
+  "Отменены": "Cancelled",
+  "Курс": "Rate",
+  "Обновить": "Refresh",
+  "Курс обновлён": "Rate updated",
+  "Курс обновлён:": "Rate updated:",
+  "Название": "Name",
+  "Цена, ₸": "Price, ₸",
+  "Цена": "Price",
+  "Добавить": "Add",
+  "Номер": "Number",
+  "За что": "For",
+  "За": "For",
+  "Сумма": "Amount",
+  "Статус": "Status",
+  "Когда": "When",
+  "Счёт": "Invoice",
+  "≈ в ZEC сейчас": "≈ in ZEC now",
+  "Убрать": "Remove",
+  "Убрано из меню:": "Removed from the menu:",
+  "Добавлено в меню:": "Added to the menu:",
+  "Ждёт оплаты": "Awaiting payment",
+  "Оплачен частично": "Partly paid",
+  "Оплачен": "Paid",
+  "Оплачено": "Paid",
+  "Отменён": "Cancelled",
+  "Срок истёк": "Expired",
+  "Новый счёт": "New invoice",
+  "Демо-курс": "Demo rate",
+  "Курс CoinGecko": "CoinGecko rate",
+  "только что": "just now",
+  "Меню пустое": "The menu is empty",
+  "Сбросить демо": "Reset demo",
+  "оплата": "payment",
+  "Оплата — ZecKassa": "Payment — ZecKassa",
+  "Вернуться к кассе": "Back to the register",
+  "Ждём оплату": "Waiting for payment",
+  "Ждём новый счёт": "Waiting for a new invoice",
+  "Спасибо, оплачено": "Thank you, paid",
+  "Счёт не найден": "Invoice not found",
+  "Счёт отменён": "Invoice cancelled",
+  "Нет связи с кассой": "No connection to the register",
+};
+
+// Названия демо-меню: ищутся и внутри описания счёта («Латте ×2, Самса»).
+const MENU_EN = {
+  "Чай с молоком": "Milk tea",
+  "Латте": "Latte",
+  "Капучино": "Cappuccino",
+  "Американо": "Americano",
+  "Самса": "Samsa",
+  "Круассан": "Croissant",
+  "Бешбармак": "Beshbarmak",
+  "Баурсаки": "Baursak",
+  "Флэт уайт": "Flat white",
+};
+
+const PHRASES_EN = {
+  ...MENU_EN,
+  "Курс обновляется автоматически": "The rate updates automatically",
+  "Скопировать адрес кассы": "Copy the register address",
+  "Например: счёт на 0.005 за латте": "For example: invoice 1500 tenge for latte",
+  "Выбери позиции из меню или напиши, что сделать. Счёт с QR появится здесь.": "Pick items from the menu or type an invoice phrase. The QR invoice appears here.",
+  "Подтверждение оплаты": "Confirm payment",
+  "Подтвердить и получить QR-код": "Confirm and get QR code",
+  "QR-код для оплаты счёта": "QR code to pay the invoice",
+  "QR-код для оплаты": "Payment QR code",
+  "Срок счёта истёк, QR больше не действует. Сумму нужно пересчитать по текущему курсу": "The invoice has expired and its QR no longer works. Recalculate the amount at the current rate",
+  "Обновить по текущему курсу": "Refresh at the current rate",
+  "Скопировать ссылку на оплату": "Copy the payment link",
+  "Экран покупателя": "Customer screen",
+  "Отменить счёт": "Cancel invoice",
+  "Оплатить (демо)": "Pay (demo)",
+  "Отсканируй кошельком Zcash": "Scan with a Zcash wallet",
+  "Отсканируйте кошельком Zcash": "Scan with a Zcash wallet",
+  "Счёт отменён, оплатить его больше нельзя": "The invoice was cancelled and can no longer be paid",
+  "Счёт обновлён: новая сумма и новый QR,": "Invoice updated: new amount and new QR,",
+  "Срок вышел, проверяю…": "Time is up, checking…",
+  "Деньги пришли по отменённому счёту": "Money arrived for a cancelled invoice",
+  "Пока ждали подтверждения, курс обновился. Проверь новую сумму и подтверди ещё раз": "The rate changed while waiting for confirmation. Check the new amount and confirm again",
+  "Ссылка на оплату скопирована": "Payment link copied",
+  "Адрес кассы скопирован": "Register address copied",
+  "Не удалось скопировать": "Could not copy",
+  "Напиши, что сделать. Например: «invoice 1500 tenge for latte»": "Type an invoice phrase. For example: «invoice 1500 tenge for latte»",
+  "Здесь пусто. Выстави счёт на кассе": "Nothing here yet. Create an invoice at the register",
+  "Меню пустое. Добавь позиции в настройках": "The menu is empty. Add items in Settings",
+  ", точная сумма — после проверки курса": ", exact amount after the rate check",
+  ". Касса обновляет курс сама каждые пару минут и пересчитывает по нему цены меню.": ". The register refreshes the rate every couple of minutes and reprices the menu.",
+  ". Источник: ": ". Source: ",
+  "ещё не обновлялся": "not updated yet",
+  "Курс давно не обновлялся: нет связи с ": "The rate is stale: no connection to ",
+  "источником курса": "the rate source",
+  "по курсу 1 ZEC ≈ ": "at 1 ZEC ≈ ",
+  "Демо-кошелёк testnet. ": "Testnet demo wallet. ",
+  "Кошелёк testnet. ": "Testnet wallet. ",
+  "Нажми, чтобы скопировать адрес кассы": "Click to copy the register address",
+  "Кошелёк недоступен": "Wallet unavailable",
+  "Сервер ответил непонятно. Перезапусти кассу.": "Unexpected server response. Restart the register.",
+  "цена целыми тенге, без дробной части": "price in whole tenge, no fractions",
+  "≈ меньше 1 ₸": "≈ under 1 ₸",
+  "Демо в браузере: деньги не переводятся": "Browser demo: no money moves",
+  "Демо: имитация, настоящие ZEC не переводятся": "Demo: simulated, no real ZEC moves",
+  "Платёж скрытый: сумму и назначение видите только вы и касса": "Shielded payment: only you and the register see the amount and purpose",
+  "Срок счёта истёк. Кассир пересчитает сумму по текущему курсу и покажет новый QR": "The invoice has expired. The cashier will recalculate it at the current rate and show a new QR",
+  "Сумма пересчитана по новому курсу, старый QR больше не действует": "Amount recalculated at the new rate, the old QR no longer works",
+  "Платёж получен, ждём подтверждения сети": "Payment received, waiting for network confirmation",
+  "касса только принимает оплату: переводы людям в ней не делаются. Чтобы выставить счёт, напиши например «invoice 1500 tenge for latte»": "this register only accepts payments, it never sends money to people. To create an invoice, type for example «invoice 1500 tenge for latte»",
+  "напиши, на какую сумму счёт: например «invoice 1500 tenge for latte»": "say how much the invoice is for: for example «invoice 1500 tenge for latte»",
+  "не понял фразу. Начни со «invoice…»: например «invoice 1500 tenge for latte»": "couldn't read the phrase. Start with «invoice…»: for example «invoice 1500 tenge for latte»",
+  "во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания": "the phrase contains a negation, so nothing was done. Rephrase it without negation",
+  "фразой ничего не отменяю. Счёт отменяется крестиком на его карточке": "phrases never cancel anything. Cancel an invoice with the cross on its card",
+  "сумма не может быть отрицательной": "the amount can't be negative",
+  "во фразе несколько сумм: оставь одну": "the phrase has several amounts: keep one",
+  "не вижу сумму: напиши её цифрами, например 0.05 или 1500 tenge": "no amount found: write it in digits, for example 0.05 or 1500 tenge",
+  "не понял, какое число — сумма. Добавь валюту: например 0.01 ZEC или 3000 тг": "not sure which number is the amount. Add a currency: for example 0.01 ZEC or 3000 tenge",
+  "сумму в тенге напиши целым числом, например 1500 tenge": "write tenge amounts as whole numbers, for example 1500 tenge",
+  "сумма в тенге: начни фразу со «invoice…», её пересчитает касса": "tenge amount: start the phrase with «invoice…», the register converts it",
+  "котировка устарела, нажми «Перейти к оплате» ещё раз": "the quote is stale, press «Go to payment» again",
+  "котировка относится к другому счёту": "the quote belongs to another invoice",
+  "заказ пустой: выбери что-нибудь из меню": "the order is empty: pick something from the menu",
+  "количество от 1 до 99": "quantity from 1 to 99",
+  "этого товара уже нет в меню": "this item is no longer on the menu",
+  "название: от 1 до 40 символов": "name: 1 to 40 characters",
+  "цена в тенге: от 1 до 10 000 000": "price in tenge: 1 to 10 000 000",
+  "курс должен быть от 1 000 до 1 000 000 000 ₸ за 1 ZEC": "the rate must be between 1 000 and 1 000 000 000 ₸ per 1 ZEC",
+  "курс не задан": "no rate set",
+  "счёт уже оплачен — отменить нельзя": "the invoice is already paid and can't be cancelled",
+  "по счёту уже пришла часть денег — отменить нельзя": "part of the money has already arrived, so the invoice can't be cancelled",
+  "срок счёта истёк: QR недействителен": "the invoice has expired: the QR is no longer valid",
+  "срок счёта истёк: обнови его по текущему курсу": "the invoice has expired: refresh it at the current rate",
+  "обновить можно только истёкший счёт, по которому ещё не пришли деньги": "only an expired invoice with no money received can be refreshed",
+  "счёт в ZEC не зависит от курса, его сумма не меняется": "a ZEC invoice doesn't depend on the rate, its amount never changes",
+  "по этому счёту QR больше не показываем": "this invoice no longer shows a QR",
+  "сумма должна быть больше нуля": "the amount must be greater than zero",
+  "сумма слишком большая": "the amount is too large",
+  "сумма слишком маленькая": "the amount is too small",
+  "описание слишком длинное (до 80 символов)": "the description is too long (up to 80 characters)",
+  "имитация оплаты есть только в демо-кошельке": "simulated payments only exist in the demo wallet",
+  "имитация оплаты есть только в демо-режиме": "simulated payments only exist in demo mode",
+  "адрес кассы открытый (transparent): оплата была бы видна всем. Нужен скрытый адрес": "the register address is transparent: payments would be public. A shielded address is required",
+  "суммы в тенге модель не считает: их пересчитывает касса": "the model never converts tenge amounts: the register does",
+  "CoinGecko не отвечает": "CoinGecko is not responding",
+  "CoinGecko вернул непонятный ответ": "CoinGecko returned an unexpected response",
+};
+
+const PATTERNS_EN = [
+  [/^Счёт (\w+) · версия (\d+)$/, "Invoice $1 · version $2"],
+  [/^Счёт (\w+) отменён$/, "Invoice $1 cancelled"],
+  [/^Счёт (\w+)$/, "Invoice $1"],
+  [/^версия (\d+)$/, "version $1"],
+  [/^Обновление счёта (\w+)$/, "Refreshing invoice $1"],
+  [/Сумма действует ещё (\S+)/, "Amount valid for $1"],
+  [/Пришло (\S+) из (\S+) ZEC\. QR — на остаток (\S+) ZEC/, "Received $1 of $2 ZEC. The QR is for the remaining $3 ZEC"],
+  [/Пришло (\S+) из (\S+) ZEC\. Осталось (\S+) ZEC/, "Received $1 of $2 ZEC. $3 ZEC left"],
+  [/^Платёж (\S+?)(, \d\d:\d\d)?, в блоке$/, "Payment $1$2, in a block"],
+  [/^Платёж (\S+?)(, \d\d:\d\d)?, ждём блок$/, "Payment $1$2, waiting for a block"],
+  [/Оплата пришла после срока счёта: покупатель заплатил сумму версии (\d+) по курсу на момент её выставления/, "Paid after the invoice expired: the customer paid version $1 at the rate it was issued with"],
+  [/Пришло больше нужного на (\S+) ZEC ?(≈ [^:]*?)? ?: верни разницу покупателю/, "Overpaid by $1 ZEC $2: refund the difference to the customer"],
+  [/^Было (\S+) ZEC по прежнему курсу$/, "Was $1 ZEC at the previous rate"],
+  [/^Оплачен счёт «(.*)»:$/, "Invoice «$1» paid:"],
+  [/Сегодня оплачено счетов: (\d+), на (\S+) ZEC/, "Paid today: $1 invoices, $2 ZEC"],
+  [/Ждут оплаты: (\d+)/, "Awaiting payment: $1"],
+  [/Источник: (.+), обновлён в (\S+)/, "Source: $1, updated at $2"],
+  [/^(\d+) с назад$/, "$1 s ago"],
+  [/^(\d+) мин назад$/, "$1 min ago"],
+  [/^сегодня в (\S+)$/, "today at $1"],
+  [/^Ошибка (\d+)$/, "Error $1"],
+  [/^Убрать один: (.+)$/, "Remove one: $1"],
+  [/^Добавить ещё: (.+)$/, "Add one more: $1"],
+  [/, в заказе: (\d+)/, ", in order: $1"],
+  [/Пришло (\S+) из (\S+) ZEC/, "Received $1 of $2 ZEC"],
+  [/нет актуального курса ZEC( \([^)]*\))?\. Счёт в тенге сейчас выставить нельзя, можно выставить счёт в ZEC/, "no current ZEC rate$1. A tenge invoice can't be created right now, but a ZEC invoice can"],
+  [/не понял, «(.+)» — это сумма или количество\? Добавь валюту: например 0\.01 ZEC или 3000 тг/, "is «$1» an amount or a quantity? Add a currency: for example 0.01 ZEC or 3000 tenge"],
+  [/версия QR устарела: у счёта уже версия (\d+)/, "this QR version is outdated: the invoice is now on version $1"],
+  [/^нет счёта (\w+)$/, "no invoice $1"],
+  [/непонятная сумма: «(.*)»/, "unclear amount: «$1»"],
+  [/слишком большая сумма: «(.*)»/, "amount too large: «$1»"],
+  [/в ZEC не больше 8 знаков после точки: «(.*)»/, "ZEC allows at most 8 decimal places: «$1»"],
+  [/модель назвала сумму (\S+), но в твоей фразе её нет — отказываюсь/, "the model suggested $1, but that amount isn't in your phrase, so it was refused"],
+];
+
+const TABLES = {
+  kk: { exact: EXACT, phrases: PHRASES, patterns: PATTERNS },
+  en: { exact: EXACT_EN, phrases: PHRASES_EN, patterns: PATTERNS_EN },
+};
+const LANGS = ["ru", "kk", "en"];
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const phraseRe = new RegExp(Object.keys(PHRASES).sort((a, b) => b.length - a.length).map(esc).join("|"), "g");
+for (const t of Object.values(TABLES)) t.re = new RegExp(Object.keys(t.phrases).sort((a, b) => b.length - a.length).map(esc).join("|"), "g");
 const CYR = /[А-Яа-яЁё]/;
 
-function kz(text) {
-  if (!CYR.test(text)) return text;
+function tr(text) {
+  const t = TABLES[lang];
+  if (!t || !CYR.test(text)) return text;
   const lead = text.match(/^\s*/)[0], trail = text.match(/\s*$/)[0];
   const core = text.trim();
-  if (Object.hasOwn(EXACT, core)) return lead + EXACT[core] + trail;
+  if (Object.hasOwn(t.exact, core)) return lead + t.exact[core] + trail;
   let out = text;
-  for (const [re, to] of PATTERNS) out = out.replace(re, to);
-  return out.replace(phraseRe, (m) => PHRASES[m]);
+  for (const [re, to] of t.patterns) out = out.replace(re, to);
+  return out.replace(t.re, (m) => t.phrases[m]);
 }
 
-let lang = localStorage.getItem(KEY) === "kk" ? "kk" : "ru";
+const pick = (v) => (LANGS.includes(v) ? v : "ru");
+let lang = pick(localStorage.getItem(KEY));
 // Исходный русский текст каждого узла и атрибута — чтобы вернуть его при переключении на русский.
 const origText = new WeakMap(), shownText = new WeakMap();
 const origAttr = new WeakMap(), shownAttr = new WeakMap();
@@ -224,7 +432,7 @@ const skip = (el) => el && el.closest && el.closest("[translate=no], script, sty
 function textNode(n) {
   if (skip(n.parentElement)) return;
   if (shownText.get(n) !== n.data) origText.set(n, n.data); // текст сменило приложение
-  const want = lang === "kk" ? kz(origText.get(n)) : origText.get(n);
+  const want = tr(origText.get(n));
   shownText.set(n, want);
   if (n.data !== want) n.data = want;
 }
@@ -234,7 +442,7 @@ function attr(el, a) {
   if (!o) { o = {}; s = {}; origAttr.set(el, o); shownAttr.set(el, s); }
   const cur = el.getAttribute(a);
   if (s[a] !== cur) o[a] = cur;
-  const want = lang === "kk" ? kz(o[a]) : o[a];
+  const want = tr(o[a]);
   s[a] = want;
   if (cur !== want) el.setAttribute(a, want);
 }
@@ -251,12 +459,15 @@ function walk(root) {
 
 const origTitle = document.title;
 function apply() {
-  document.documentElement.lang = lang === "kk" ? "kk" : "ru";
-  document.title = lang === "kk" ? kz(origTitle) : origTitle;
+  document.documentElement.lang = lang;
+  document.title = tr(origTitle);
   walk(document.body);
+  // кнопка показывает текущий язык; нажатие — следующий по кругу: РУ → ҚАЗ → EN
+  const LABEL = { ru: "РУ", kk: "ҚАЗ", en: "EN" };
+  const HINT = { ru: "Язык: русский. Нажми, чтобы сменить", kk: "Тіл: қазақша. Ауыстыру үшін бас", en: "Language: English. Click to switch" };
   for (const b of document.querySelectorAll("[data-lang-toggle]")) {
-    b.textContent = lang === "kk" ? "Рус" : "Қаз";
-    b.title = lang === "kk" ? "Орыс тіліне ауысу" : "Переключить на казахский";
+    b.textContent = LABEL[lang];
+    b.title = HINT[lang];
     b.setAttribute("aria-label", b.title);
   }
 }
@@ -276,16 +487,16 @@ function set(l) {
   dispatchEvent(new Event("zk-lang")); // даты и месяцы приложение перерисует само
 }
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-lang-toggle]")) set(lang === "kk" ? "ru" : "kk");
+  if (e.target.closest("[data-lang-toggle]")) set(LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length]);
 });
 // касса и экран покупателя в соседних окнах переключаются вместе
 addEventListener("storage", (e) => {
   if (e.key !== KEY) return;
-  lang = e.newValue === "kk" ? "kk" : "ru";
+  lang = pick(e.newValue);
   apply();
   dispatchEvent(new Event("zk-lang"));
 });
 
-window.zkLocale = () => (lang === "kk" ? "kk-KZ" : "ru-RU");
+window.zkLocale = () => ({ ru: "ru-RU", kk: "kk-KZ", en: "en-GB" })[lang];
 apply();
 })();

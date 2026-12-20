@@ -16,7 +16,7 @@
 - Verified on real testnet on 18 Dec 2026: two invoices paid from a separate wallet and detected automatically (txids in section 6).
 - Privacy: amounts, addresses and memos travel in shielded transactions; menu, rates and sales history are stored only locally in `zeckassa-data/`. The shop's own address must be a shielded testnet address. No third-party fonts are loaded.
 - Run: `cargo test` (36 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve` for real testnet.
-- Interface in Russian or Kazakh (toggle in the header, shared with the customer screen); invoice phrases work in Kazakh too, e.g. «латте үшін 1500 тг шот».
+- Interface in Russian and Kazakh for the Kazakhstan market, plus English (toggle РУ → ҚАЗ → EN in the header, shared with the customer screen); invoice phrases work in Kazakh too, e.g. «латте үшін 1500 тг шот».
 - Browser demo (no real money, simulated wallet): https://zecagent-kassa-demo.vercel.app — the real testnet version runs locally.
 - AI assistants (Claude and Codex) helped write the code; see section 7.
 
@@ -179,7 +179,7 @@
 ## 8. Demo
 
 - Link to your video presentation: _ссылка на пост в теме Submission_
-- Видео: 3 минуты, на английском, с субтитрами. Это анимированный рассказ о кассе: экраны в нём повторяют настоящий интерфейс, а показанные транзакции — настоящие из testnet (раздел 6). Исходники и сборка ролика — [`motion/README.md`](motion/README.md). Интерфейс кассы — на русском и казахском.
+- Видео: 3 минуты, на английском, с субтитрами. Это анимированный рассказ о кассе: экраны в нём повторяют настоящий интерфейс, а показанные транзакции — настоящие из testnet (раздел 6). Исходники и сборка ролика — [`motion/README.md`](motion/README.md). Интерфейс кассы — на русском и казахском (для рынка Казахстана), есть и английский.
 - Link to your application (if available): браузерное демо https://zecagent-kassa-demo.vercel.app (имитация кошелька, деньги не переводятся). Настоящий testnet — локально, см. раздел 5.
 - Repository: https://github.com/speedmeowcat-debug/zeckassa
 - Submitted version: коммит, указанный в форме buildz.cash/submit (полный хеш из `git rev-parse HEAD`).
@@ -199,4 +199,4 @@
 | `src/agent.rs` | Логика кассы: счёт, заказ, курс, сверка оплат, итоги дня. |
 | `src/server.rs` | Веб-сервер axum и JSON API, фоновая сверка каждые 5 секунд. |
 | `web/` | Касса и экран покупателя: HTML, CSS и обычный JS без библиотек. |
-| `web/i18n.js` | Переключатель языка РУ/ҚАЗ: переводит интерфейс и ответы кассы на казахский. |
+| `web/i18n.js` | Переключатель языка РУ → ҚАЗ → EN: переводит интерфейс и ответы кассы на казахский или английский. |

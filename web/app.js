@@ -33,7 +33,7 @@ const KZ_MONTHS = ["қаңтар", "ақпан", "наурыз", "сәуір", "
 function day(ts, month) {
   const d = new Date(ts * 1000);
   if (zkLocale() === "kk-KZ") return d.getDate() + " " + KZ_MONTHS[d.getMonth()];
-  return d.toLocaleDateString("ru-RU", { day: "numeric", month });
+  return d.toLocaleDateString(zkLocale() === "en-GB" ? "en-GB" : "ru-RU", { day: "numeric", month });
 }
 function ago(ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
