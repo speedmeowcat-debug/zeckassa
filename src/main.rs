@@ -1,9 +1,8 @@
-//! ZecKassa — приватная касса и платёжный агент на Zcash testnet.
+//! ZecKassa — приватная касса на Zcash testnet: принимает оплату по QR.
 //!
 //!   zeckassa serve                         касса в браузере (демо-кошелёк)
 //!   zeckassa --wallet zingo serve          с настоящим кошельком testnet
-//!   zeckassa ask "выстави счёт на 0.05 за латте"
-//!   zeckassa ask "скинь 0.1 Айдару за обед" --yes
+//!   zeckassa ask "счёт на 1500 тг за латте"
 
 mod address;
 mod agent;
@@ -21,24 +20,18 @@ use std::sync::Arc;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use agent::{Agent, Confirmed, Outcome, Policy};
+use agent::{Agent, Confirmed, Outcome};
 
 #[derive(Parser)]
-#[command(name = "zeckassa", version, about = "Приватная касса и платёжный агент на Zcash testnet")]
+#[command(name = "zeckassa", version, about = "Приватная касса на Zcash testnet: принимает оплату по QR")]
 struct Cli {
     /// demo — ненастоящий кошелёк для показа; zingo — настоящий testnet через zingo-cli
     #[arg(long, global = true, default_value = "demo", value_parser = ["demo", "zingo"])]
     wallet: String,
-    /// Папка с данными (счета, контакты, кошелёк). По умолчанию у демо и настоящего
+    /// Папка с данными (счета, меню, кошелёк). По умолчанию у демо и настоящего
     /// кошелька разные папки: zeckassa-demo и zeckassa-data
     #[arg(long, global = true)]
     data: Option<PathBuf>,
-    /// Лимит на один перевод, ZEC
-    #[arg(long, global = true, default_value = "0.5")]
-    max: String,
-    /// Разрешить переводы на открытые (transparent) адреса
-    #[arg(long, global = true)]
-    allow_transparent: bool,
     /// Адрес Ollama, например http://localhost:11434 (без него — только правила)
     #[arg(long, global = true, env = "ZECKASSA_LLM_URL")]
     llm_url: Option<String>,
@@ -58,27 +51,12 @@ enum Cmd {
         #[arg(long, default_value_t = 5)]
         interval: u64,
     },
-    /// Фраза обычными словами: счёт или перевод
-    Ask {
-        text: Vec<String>,
-        /// Сразу отправить перевод, если все проверки прошли
-        #[arg(long)]
-        yes: bool,
-    },
+    /// Счёт фразой обычными словами: «счёт на 1500 тг за латте»
+    Ask { text: Vec<String> },
     /// Кошелёк и баланс
     Status,
     /// Сверить и показать счета
     Invoices,
-    /// Контакты: список или добавление
-    Contacts {
-        #[command(subcommand)]
-        cmd: Option<ContactCmd>,
-    },
-}
-
-#[derive(Subcommand)]
-enum ContactCmd {
-    Add { name: String, address: String },
 }
 
 fn build(cli: &Cli) -> Result<Agent> {
@@ -88,9 +66,8 @@ fn build(cli: &Cli) -> Result<Agent> {
         "zingo" => Box::new(wallet::Zingo::from_env(&data)),
         _ => Box::new(wallet::DemoWallet::open(&data)?),
     };
-    let policy = Policy { max_zats: amount::parse_zec(&cli.max)?, allow_transparent: cli.allow_transparent };
     let llm = cli.llm_url.clone().map(|url| llm::Llm { url, model: cli.llm_model.clone() });
-    Agent::new(store, wallet, policy, llm)
+    Agent::new(store, wallet, llm)
 }
 
 fn main() -> Result<()> {
@@ -117,7 +94,7 @@ fn main() -> Result<()> {
             }
             tokio::runtime::Runtime::new()?.block_on(server::run(Arc::new(agent), bind, *interval))?;
         }
-        Cmd::Ask { text, yes } => {
+        Cmd::Ask { text } => {
             let text = text.join(" ");
             match agent.ask(&text)? {
                 Outcome::Invoice { invoice, understood } => {
@@ -136,45 +113,16 @@ fn main() -> Result<()> {
                         Confirmed::Stale { quote } => println!("Курс устарел, новая сумма {} ZEC. Повтори команду", quote.amount),
                     }
                 }
-                Outcome::Pay { draft, understood } => {
-                    println!("Понял ({}): перевод {} ZEC → {} ({})", understood.source, draft.amount, draft.to_label, draft.to_short);
-                    if !draft.memo.is_empty() {
-                        println!("Заметка: {}", draft.memo);
-                    }
-                    for c in &draft.checks {
-                        println!("  {} {}", if c.ok { "✓" } else { "✗" }, c.label);
-                    }
-                    if draft.blocked {
-                        println!("Не отправлено: проверки не прошли.");
-                    } else if *yes {
-                        let s = agent.send_draft(&draft.id)?;
-                        println!("Отправлено. txid {}", s.txid);
-                        if let Some(link) = s.explorer {
-                            println!("{link}");
-                        }
-                    } else {
-                        println!("Это черновик. Чтобы отправить, повтори с --yes");
-                    }
-                }
             }
         }
         Cmd::Status => {
             let s = agent.status()?;
-            println!("Кошелёк: {} ({})\nАдрес: {}\nБаланс: {} ZEC\nЛимит: {} ZEC", s.wallet, s.network, s.address, s.balance, s.max);
+            println!("Кошелёк: {} ({})\nАдрес: {}\nБаланс: {} ZEC", s.wallet, s.network, s.address, s.balance);
         }
         Cmd::Invoices => {
             agent.poll()?;
             for i in agent.invoices()? {
                 println!("{}  {:>8} ZEC  {:?}  {}", i.id, i.amount, i.status, i.description);
-            }
-        }
-        Cmd::Contacts { cmd } => {
-            if let Some(ContactCmd::Add { name, address }) = cmd {
-                agent.add_contact(name, address)?;
-                println!("Добавлен: {name}");
-            }
-            for (n, a) in agent.contacts()? {
-                println!("{n}: {}", address::short(&a));
             }
         }
     }

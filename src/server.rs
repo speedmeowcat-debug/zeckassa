@@ -1,9 +1,9 @@
 //! Веб-сервер (axum): отдаёт страницу кассы и JSON API.
 //!
 //! GET  /                         страница
-//! GET  /api/status               кошелёк, сеть, баланс, лимит
+//! GET  /api/status               кошелёк, сеть, баланс
 //! POST /api/understand {text}    что понято из фразы (без последствий) — для подсказки при вводе
-//! POST /api/ask {text}           фраза → счёт или черновик перевода
+//! POST /api/ask {text}           фраза → счёт (в тенге — сначала подтверждение суммы)
 //! POST /api/invoices {amount, description}  счёт в ZEC (без курса и срока)
 //! GET  /api/invoices             последние счета
 //! GET  /api/invoices/{id}        один счёт (касса опрашивает его каждые 2 секунды)
@@ -14,9 +14,6 @@
 //! GET  /api/activity             лента событий и цифры за сегодня
 //! GET  /c/{id}                   экран покупателя для второго монитора
 //! POST /api/invoices/{id}/simulate  демо: «клиент оплатил»
-//! POST /api/drafts/{id}/send     подтвердить и отправить перевод
-//! GET  /api/sent                 отправленные переводы
-//! GET/POST /api/contacts         контакты
 //! GET/POST /api/menu             меню в тенге; POST /api/menu/{id}/delete
 //! POST /api/rate/refresh         курс с CoinGecko (и так раз в 2 минуты)
 //! POST /api/quote {items}        заказ из меню → котировка: сумма в ZEC по актуальному курсу
@@ -107,12 +104,6 @@ struct OrderItem {
 struct Order {
     items: Vec<OrderItem>,
 }
-#[derive(Deserialize)]
-struct NewContact {
-    name: String,
-    address: String,
-}
-
 const INDEX: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/app.css");
 const JS: &str = include_str!("../web/app.js");
@@ -178,31 +169,6 @@ pub fn router(agent: Arc<Agent>) -> Router {
                     return Err(ApiError(StatusCode::FORBIDDEN, "имитация оплаты есть только в демо-режиме".into()));
                 }
                 blocking(&a, move |a| a.simulate_pay(&id)).await
-            }),
-        )
-        .route("/api/drafts/{id}/send", post(|State(a): Ap, Path(id): Path<String>| async move { blocking(&a, move |a| a.send_draft(&id)).await }))
-        .route("/api/sent", get(|State(a): Ap| async move { blocking(&a, |a| a.sent()).await }))
-        .route(
-            "/api/sent/{key}/forget",
-            post(|State(a): Ap, Path(key): Path<usize>| async move { blocking(&a, move |a| a.forget_unknown(key)).await }),
-        )
-        .route(
-            "/api/contacts",
-            get(|State(a): Ap| async move {
-                blocking(&a, |a| {
-                    Ok(a.contacts()?
-                        .into_iter()
-                        .map(|(name, addr)| json!({ "name": name, "short": crate::address::short(&addr), "address": addr }))
-                        .collect::<Vec<_>>())
-                })
-                .await
-            })
-            .post(|State(a): Ap, Json(r): Json<NewContact>| async move {
-                blocking(&a, move |a| {
-                    a.add_contact(&r.name, &r.address)?;
-                    Ok(json!({ "ok": true }))
-                })
-                .await
             }),
         )
         .route(

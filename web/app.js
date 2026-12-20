@@ -182,7 +182,7 @@ function toast(ico, text, strong) {
 }
 
 // ================================================================ разделы
-const VIEWS = ["kassa", "invoices", "sent", "settings"];
+const VIEWS = ["kassa", "invoices", "settings"];
 function route() {
   const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const view = VIEWS.includes(v) ? v : "kassa";
@@ -190,7 +190,6 @@ function route() {
   $$(".nav a").forEach((a) => (a.dataset.view === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   requestAnimationFrame(pills);
   if (view === "invoices") renderInvoices();
-  if (view === "sent") renderSent();
   if (view === "settings") renderSettings();
   if (view === "kassa") loadMenu();
 }
@@ -341,7 +340,7 @@ function showPaid(inv) {
     zec: inv.paid_version && inv.paid_version !== inv.version ? inv.paid_amount : inv.amount,
     kzt: inv.kzt,
     sub: cap(inv.description),
-    tx: inv.txid ? "Перевод " + short(inv.txid) + (inv.paid_at ? ", " + clock(inv.paid_at) : "") + (inv.confirmed ? "" : ", ждём блок") : "",
+    tx: inv.txid ? "Платёж " + short(inv.txid) + (inv.paid_at ? ", " + clock(inv.paid_at) : "") + (inv.confirmed ? "" : ", ждём блок") : "",
     link: wallet.wallet === "zingo" && inv.txid ? "https://testnet.zcashexplorer.app/transactions/" + inv.txid : null,
     next: "Новый счёт",
   });
@@ -420,41 +419,6 @@ $("#renewBtn").addEventListener("click", async () => {
   finally { btn.removeAttribute("aria-busy"); }
 });
 
-function showDraft(d) {
-  go("kassa");
-  clearInterval(invPoll);
-  current = { pane: "draft", id: d.id };
-  $("#drTo").textContent = d.to_label;
-  $("#drAddr").textContent = d.to_short;
-  $("#drAmount").textContent = d.amount;
-  $("#drSub").textContent = [approx(d.amount), d.memo ? "за «" + d.memo + "»" : "", "комиссия сети " + d.fee + " ZEC"].filter(Boolean).join(", ");
-  $("#drChecks").replaceChildren(...d.checks.map((c) => h("li", c.ok ? "" : "no", c.label)));
-  $("#drBlocked").hidden = !d.blocked;
-  const btn = $("#sendBtn");
-  btn.disabled = d.blocked;
-  btn.textContent = "Отправить " + d.amount + " ZEC";
-  btn.dataset.id = d.id;
-  setPane("draft");
-}
-
-$("#sendBtn").addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  btn.setAttribute("aria-busy", "true");
-  btn.textContent = "Отправляю…";
-  try {
-    const s = await api("/api/drafts/" + encodeURIComponent(btn.dataset.id) + "/send", {});
-    showDone({ title: "Отправлено", zec: s.amount, sub: s.to_label, tx: "Перевод " + short(s.txid) + ", " + clock(s.at), link: s.explorer, next: "Готово" });
-    toast("check", "Отправлено " + s.amount + " ZEC:", s.to_label);
-    refresh();
-  } catch (err) {
-    showError(err.message);
-    btn.textContent = "Не отправлено";
-  } finally {
-    btn.removeAttribute("aria-busy");
-  }
-});
-
 $("#invQr").addEventListener("load", (e) => e.currentTarget.classList.add("ready"));
 $("#copyLink").addEventListener("click", (e) => copy(e.currentTarget.dataset.uri, "Ссылка на оплату скопирована"));
 $("#customer").addEventListener("click", () => {
@@ -500,7 +464,6 @@ async function run(text) {
     const out = await api("/api/ask", { text });
     if (out.type === "invoice") { showInvoice(out.invoice); refresh(); }
     else if (out.type === "quote") showQuote(out.quote);
-    else showDraft(out.draft);
     q.value = "";
     renderUnderstood(null);
   } catch (e) {
@@ -540,8 +503,7 @@ function renderUnderstood(i) {
   if (!i) { box.replaceChildren(); return; }
   if (i.vague) { box.replaceChildren(h("span", "", i.vague)); return; }
   const sum = i.kzt ? fmtKzt(i.kzt) + " = " + i.amount + " ZEC" : i.amount + " ZEC " + approx(i.amount);
-  const parts = [tok(i.action === "invoice" ? "Счёт" : "Перевод"), tok("Сумма", sum)];
-  if (i.recipient) parts.push(tok("Кому", i.recipient));
+  const parts = [tok("Счёт"), tok("Сумма", sum)];
   if (i.note) parts.push(tok("За", i.note));
   const before = $$("#understood .tok").map((t) => t.textContent);
   box.replaceChildren(...parts);
@@ -606,34 +568,6 @@ async function renderInvoices() {
   if (!list.length) { box.replaceChildren(head, h("div", "none", "Здесь пусто. Выстави счёт на кассе")); return; }
   const rows = list.map((i) =>
     row([["№ " + i.id, "c-id"], [cap(i.description), "c-main"], [sumCell(i.amount, i.kzt), "c-sum"], [badge(i.status), "c-st"], [ago(i.created), "c-when"]], "tr-inv", () => showInvoice(i)));
-  box.replaceChildren(head, ...rows);
-  stagger(rows);
-}
-
-async function renderSent() {
-  const box = $("#sentTable");
-  let list = [];
-  try { list = await api("/api/sent"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
-  const head = row([["Кому", "c-main"], ["За что", "c-main"], ["Сумма", "c-sum"], ["Когда", "c-when"]], "th tr-sent");
-  if (!list.length) { box.replaceChildren(head, h("div", "none", "Переводов пока нет. Напиши на кассе: «скинь 0.1 Айдару за обед»")); return; }
-  const who = (s) => {
-    if (!s.unknown) return s.to_label;
-    const cell = h("span", "", s.to_label + " ");
-    cell.append(h("span", "badge late", "Проверяем"));
-    cell.title = "Кошелёк сорвался во время отправки. Касса ищет этот перевод в истории кошелька. Не отправляй его повторно";
-    const forget = h("button", "link", "Не ушёл");
-    forget.type = "button";
-    forget.addEventListener("click", async () => {
-      if (!confirm("Касса ещё раз поищет перевод в кошельке. Если его там нет, отметка снимется и этому получателю снова можно платить. Продолжить?")) return;
-      try { await api("/api/sent/" + s.key + "/forget", {}); } catch (e) { alert(e.message); }
-      renderSent();
-    });
-    cell.append(" ", forget);
-    return cell;
-  };
-  const what = (s) => [s.memo || "—", s.fee ? "комиссия " + s.fee : ""].filter(Boolean).join(" · ");
-  const rows = list.map((s) =>
-    row([[who(s), "c-main"], [what(s), "c-main"], [sumCell(s.amount, null, "−"), "c-sum"], [ago(s.at), "c-when"]], "tr-sent"));
   box.replaceChildren(head, ...rows);
   stagger(rows);
 }
@@ -791,15 +725,6 @@ async function renderSettings() {
     });
     return row([[p.name, "c-main"], [fmtKzt(p.kzt), "c-sum"], [zecFor(p.kzt) + " ZEC", "c-sum"], [del, "c-when"]], "tr-menu");
   }));
-  renderContacts();
-}
-async function renderContacts() {
-  const box = $("#conTable");
-  let list = [];
-  try { list = await api("/api/contacts"); } catch (e) { box.replaceChildren(h("div", "none", e.message)); return; }
-  const head = row([["Имя", "c-main"], ["Адрес", "c-id"]], "th tr-con");
-  if (!list.length) { box.replaceChildren(head, h("div", "none", "Контактов пока нет")); return; }
-  box.replaceChildren(head, ...list.map((c) => row([[c.name, "c-main"], [c.short, "c-id"]], "tr-con", () => copy(c.address, "Адрес «" + c.name + "» скопирован"))));
 }
 const digits = (s) => Number(String(s).replace(/[^0-9]/g, ""));
 $("#rateLive").addEventListener("click", async () => {
@@ -820,18 +745,6 @@ $("#productForm").addEventListener("submit", async (e) => {
     renderSettings();
   } catch (x) { err.textContent = x.message; err.hidden = false; }
 });
-$("#contactForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const err = $("#contactError");
-  try {
-    await api("/api/contacts", { name: $("#cName").value, address: $("#cAddr").value });
-    toast("check", "Контакт добавлен:", $("#cName").value);
-    $("#cName").value = ""; $("#cAddr").value = "";
-    err.hidden = true;
-    renderContacts();
-  } catch (x) { err.textContent = x.message; err.hidden = false; }
-});
-
 // Esc — убрать счёт с экрана
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;

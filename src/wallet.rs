@@ -1,4 +1,5 @@
-//! Кошелёк. Два варианта с одинаковым интерфейсом:
+//! Кошелёк кассы: адрес, баланс и входящие оплаты. Касса только принимает деньги,
+//! отправки в ней нет. Два варианта с одинаковым интерфейсом:
 //! * `Zingo` — настоящий лёгкий кошелёк testnet через программу zingo-cli;
 //! * `DemoWallet` — ненастоящий, хранит баланс в файле. Для показа без интернета и монет.
 
@@ -24,38 +25,6 @@ pub struct Incoming {
     pub confirmed: bool,
 }
 
-/// Верхняя граница комиссии сети для простого перевода (ZIP-317): 0.0001 ZEC.
-/// Настоящую комиссию кошелёк называет перед отправкой, она бывает меньше (0.00002).
-pub const FEE: u64 = 10_000;
-
-/// Отправленный перевод: txid и настоящая комиссия.
-#[derive(Debug, Clone)]
-pub struct SendResult {
-    pub txid: String,
-    pub fee: u64,
-}
-
-/// Наш перевод, который кошелёк видит в своей истории.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outgoing {
-    pub txid: String,
-    pub to: String,
-    pub zats: u64,
-    pub memo: String,
-    pub fee: u64,
-}
-
-/// Перевод мог уйти, а мог и нет: кошелёк сорвался уже после команды «отправить».
-/// Повторять такой перевод нельзя, пока касса не найдёт его в истории кошелька.
-#[derive(Debug)]
-pub struct SendUnknown(pub String);
-impl std::fmt::Display for SendUnknown {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-impl std::error::Error for SendUnknown {}
-
 /// Кошелёк сам ответил ошибкой на команду: он её не выполнил.
 #[derive(Debug)]
 pub struct WalletRefused(pub String);
@@ -73,14 +42,8 @@ pub trait Wallet: Send {
     fn address(&mut self) -> Result<String>;
     /// Подтверждённый скрытый баланс в затошах.
     fn balance(&mut self) -> Result<u64>;
-    /// Отправляет один скрытый перевод. Ошибка `SendUnknown` — перевод мог уйти.
-    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<SendResult>;
     /// Входящие переводы с заметками.
     fn incoming(&mut self) -> Result<Vec<Incoming>>;
-    /// Наши отправленные переводы (для сверки «неизвестно, ушёл ли»).
-    fn outgoing(&mut self) -> Result<Vec<Outgoing>> {
-        Ok(vec![])
-    }
     /// Только демо: «клиент оплатил» — кладёт входящий перевод в кошелёк.
     fn simulate_incoming(&mut self, _zats: u64, _memo: &str) -> Result<String> {
         bail!("имитация оплаты есть только в демо-кошельке")
@@ -133,16 +96,6 @@ impl Wallet for DemoWallet {
     }
     fn balance(&mut self) -> Result<u64> {
         Ok(self.load()?.balance)
-    }
-    fn send(&mut self, _to: &str, zats: u64, _memo: &str) -> Result<SendResult> {
-        let mut l = self.load()?;
-        let need = zats + FEE;
-        if l.balance < need {
-            bail!("не хватает денег: на счету {}, нужно {}", crate::amount::fmt_zec(l.balance), crate::amount::fmt_zec(need));
-        }
-        l.balance -= need;
-        self.save(&l)?;
-        Ok(SendResult { txid: fake_txid(), fee: FEE })
     }
     fn incoming(&mut self) -> Result<Vec<Incoming>> {
         Ok(self.load()?.incoming)
@@ -248,12 +201,12 @@ impl Zingo {
     /// Служебные строки и отчёт фоновой синхронизации («Sync result: {...}») пропускаются.
     fn cmd(&mut self, line: &str) -> Result<String> {
         // Подключение через Nym иногда срывается на старте. Тогда закрываем этот zingo-cli
-        // и запускаем заново. Команду «confirm» не повторяем никогда: перевод мог уйти.
+        // и запускаем заново: все команды кассы только читают кошелёк, повтор безопасен.
         let mut tries = 0;
         loop {
             let fresh = self.sess.is_none();
             match self.cmd_once(line) {
-                Err(e) if fresh && line != "confirm" && tries < 3 => {
+                Err(e) if fresh && tries < 3 => {
                     tries += 1;
                     self.sess = None;
                     eprintln!("  zingo-cli не подключился ({e}), попытка {} из 4", tries + 1);
@@ -316,31 +269,6 @@ impl Zingo {
                 }
             }
         }
-    }
-
-    /// После строки «Error» на `confirm` выясняем, был ли это отказ или чужое фоновое
-    /// сообщение. Команды выполняются по очереди: шлём `decline` и смотрим, что придёт
-    /// первым. Ответ с txids — перевод ушёл (Some); «success» от `decline` — отказ (None).
-    fn after_refusal(&mut self) -> Result<Option<String>> {
-        let s = self.sess.as_mut().ok_or_else(|| anyhow!("zingo-cli закрылся"))?;
-        writeln!(s.stdin, "decline").and_then(|_| s.stdin.flush()).context("zingo-cli закрылся")?;
-        for _ in 0..8 {
-            match self.read_reply("decline", CMD_TIMEOUT) {
-                Ok(r) => {
-                    let v = first_json(&r)?;
-                    if v["txids"].is_array() {
-                        let _ = self.read_reply("decline", CMD_TIMEOUT); // ответ самого decline
-                        return Ok(Some(r));
-                    }
-                    if v["result"] == "success" {
-                        return Ok(None);
-                    }
-                }
-                Err(e) if e.downcast_ref::<WalletRefused>().is_some() => {}
-                Err(e) => return Err(e),
-            }
-        }
-        bail!("непонятный ответ кошелька")
     }
 
     /// Просит кошелёк догнать новые блоки (не чаще раза в 20 секунд). Ответа не ждём.
@@ -420,11 +348,6 @@ fn log_stderr(l: &str) {
     }
 }
 
-/// Интерактивный zingo-cli делит строку как shell: заворачиваем аргумент в одинарные кавычки.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// Строки отчёта синхронизации: «sync start height: 1», «blocks scanned: 5» и т. п.
 fn is_sync_report_line(t: &str) -> bool {
     t.split_once(':').is_some_and(|(k, _)| {
@@ -489,28 +412,6 @@ pub fn parse_incoming(v: &serde_json::Value) -> Vec<Incoming> {
         .unwrap_or_default()
 }
 
-/// Из ответа `messages` — наши отправленные переводы.
-pub fn parse_outgoing(v: &serde_json::Value) -> Vec<Outgoing> {
-    v["value_transfers"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter(|t| t["kind"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("sent")))
-                .map(|t| Outgoing {
-                    txid: t["txid"].as_str().unwrap_or_default().to_string(),
-                    to: t["recipient_address"].as_str().unwrap_or_default().to_string(),
-                    zats: t["value"].as_u64().unwrap_or(0),
-                    memo: t["memos"]
-                        .as_array()
-                        .map(|m| m.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "))
-                        .unwrap_or_default(),
-                    fee: t["transaction_fee"].as_u64().unwrap_or(0),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Складывает confirmed_orchard/sapling строки из текста `balance`.
 pub fn parse_balance(text: &str) -> u64 {
     text.lines()
@@ -551,51 +452,6 @@ impl Wallet for Zingo {
         self.bal = Some((Instant::now(), b));
         Ok(b)
     }
-    /// В два шага: `send` только считает перевод и называет комиссию (ошибка здесь —
-    /// денег не тронули), `confirm` подписывает и отправляет. Сбой на втором шаге —
-    /// `SendUnknown`: перевод мог уйти, касса проверит его по истории кошелька.
-    fn send(&mut self, to: &str, zats: u64, memo: &str) -> Result<SendResult> {
-        let mut p = serde_json::json!({ "address": to, "amount": zats });
-        if !memo.is_empty() {
-            p["memo"] = memo.into();
-        }
-        let arg = serde_json::to_string(&[p])?;
-        self.bal = None;
-        let proposal = first_json(&self.cmd(&format!("send {}", shell_quote(&arg)))?)?;
-        let fee = proposal["fee"].as_u64().ok_or_else(|| anyhow!("кошелёк не назвал комиссию: {proposal}"))?;
-        if fee > FEE * 2 {
-            let _ = self.cmd("decline");
-            bail!("кошелёк просит комиссию {} ZEC — больше обычного, перевод отменён", crate::amount::fmt_zec(fee));
-        }
-        let unknown = |e: String| anyhow::Error::new(SendUnknown(e));
-        // Кошелёк явно отказал (ошибка сети при отправке, нехватка денег) — перевод не ушёл.
-        // «Под вопросом» только обрыв: zingo-cli упал или замолчал.
-        let reply = match self.cmd("confirm") {
-            Ok(r) => r,
-            Err(e) if e.downcast_ref::<WalletRefused>().is_some() => {
-                match self.after_refusal().map_err(|x| unknown(format!("{e}; {x}")))? {
-                    Some(reply) => reply,
-                    None => bail!("кошелёк отказал, перевод не ушёл: {e}"),
-                }
-            }
-            Err(e) => return Err(unknown(e.to_string())),
-        };
-        let v = first_json(&reply).map_err(|e| unknown(e.to_string()))?;
-        if let Some(err) = v["error"].as_str() {
-            bail!("кошелёк отказал, перевод не ушёл: {err}");
-        }
-        let txid = v["txids"]
-            .as_array()
-            .and_then(|a| a.first())
-            .and_then(|t| t.as_str())
-            .map(str::to_string)
-            .ok_or_else(|| unknown(format!("кошелёк не вернул txid: {v}")))?;
-        Ok(SendResult { txid, fee })
-    }
-    fn outgoing(&mut self) -> Result<Vec<Outgoing>> {
-        let v = first_json(&self.cmd("messages")?)?;
-        Ok(parse_outgoing(&v))
-    }
     fn incoming(&mut self) -> Result<Vec<Incoming>> {
         // Синхронизацию просим после ответа: её отчёт придёт в паузе между сверками,
         // а не посреди ответа на `messages`.
@@ -610,14 +466,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demo_wallet_pays_and_receives() {
+    fn demo_wallet_receives() {
         let dir = std::env::temp_dir().join(format!("zeckassa-w-{}", fake_txid()));
         let mut w = DemoWallet::open(&dir).unwrap();
         assert_eq!(w.balance().unwrap(), 2 * ZAT_PER_ZEC);
-        w.send("x", ZAT_PER_ZEC / 2, "").unwrap();
-        assert_eq!(w.balance().unwrap(), 2 * ZAT_PER_ZEC - ZAT_PER_ZEC / 2 - FEE);
-        assert!(w.send("x", 10 * ZAT_PER_ZEC, "").is_err());
         w.simulate_incoming(5_000_000, "INV:abc латте").unwrap();
+        assert_eq!(w.balance().unwrap(), 2 * ZAT_PER_ZEC + 5_000_000);
         assert_eq!(w.incoming().unwrap()[0].memo, "INV:abc латте");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -666,12 +520,11 @@ mod session_tests {
         let v = first_json(&out.unwrap()).unwrap();
         assert_eq!(v["value_transfers"][0]["memos"][0], "INV:a }]");
         assert!(matches!(Reply::default().feed("Error: insufficient funds"), Feed::Error(_)));
-        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
     }
 
     /// Поддельный zingo-cli на sh. Ведёт себя как настоящий в плохой день:
     /// первый запуск — сеть не отвечает; отчёт синхронизации (в stderr) печатается
-    /// посреди ответа; на «confirm» перевод уходит, а программа падает.
+    /// посреди ответа.
     fn fake_zingo(dir: &Path) -> Zingo {
         std::fs::create_dir_all(dir).unwrap();
         let script = dir.join("fake-zingo.sh");
@@ -704,11 +557,9 @@ while read -r line; do
       echo '    "encoded_address": "utest1fake"'
       echo '  }'
       echo ']' ;;
-    send*) echo '{'; echo '  "fee": 2000'; echo '}' ;;
-    confirm*) echo "sent" > "$D/confirmed"; exit 1 ;;
     messages*) printf '{
   "value_transfers": [
-    {"txid": "t1", "kind": "sent", "value": 5, "recipient_address": "utest1x", "memos": ["m"], "transaction_fee": 2000}
+    {"txid": "t1", "kind": "received", "value": 5, "memos": ["INV:abc"], "status": "Confirmed"}
   ]
 }
 ' ;;
@@ -724,41 +575,6 @@ done
         z
     }
 
-    /// «Error» на confirm: настоящий отказ и чужая фоновая ошибка при ушедшем переводе.
-    #[test]
-    fn background_error_is_not_a_refusal() {
-        let dir = std::env::temp_dir().join(format!("zeckassa-n-{}", crate::store::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("fake.sh");
-        std::fs::write(
-            &script,
-            r#"#!/bin/sh
-D="$(dirname "$0")"
-while read -r line; do
-  case "$line" in
-    addresses*) echo '[{"encoded_address": "utest1fake"}]' ;;
-    send*) echo '{"fee": 2000}' ;;
-    confirm*)
-      echo "Error: something happened" >&2
-      if [ -f "$D/noise" ]; then sleep 0.3; echo '{"txids": ["t9"]}'; fi ;;
-    decline*) echo '{"result": "success"}' ;;
-    quit*) exit 0 ;;
-  esac
-done
-"#,
-        )
-        .unwrap();
-        Command::new("chmod").arg("+x").arg(&script).status().unwrap();
-        let mut z = Zingo::from_env(&dir);
-        z.bin = script.to_string_lossy().into_owned();
-        let e = z.send("utest1x", 5, "").unwrap_err();
-        assert!(e.downcast_ref::<SendUnknown>().is_none() && e.to_string().contains("не ушёл"), "{e}");
-        std::fs::write(dir.join("noise"), "").unwrap();
-        assert_eq!(z.send("utest1x", 5, "").unwrap().txid, "t9");
-        assert_eq!(z.address().unwrap(), "utest1fake", "ответы не сбились");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     #[test]
     fn zingo_survives_bad_network_and_sync_noise() {
         let dir = std::env::temp_dir().join(format!("zeckassa-z-{}", crate::store::new_id()));
@@ -769,14 +585,8 @@ done
         // отчёт синхронизации посреди ответа больше не ломает разбор
         z.addr = None;
         assert_eq!(z.address().unwrap(), "utest1fake");
-        // перевод ушёл, а кошелёк упал: это «неизвестно», а не «не отправлено»
-        let e = z.send("utest1x", 5, "m").unwrap_err();
-        assert!(e.downcast_ref::<SendUnknown>().is_some(), "{e}");
-        assert!(dir.join("confirmed").exists());
-        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().trim(), "2", "confirm не повторяется");
-        // после перезапуска касса находит перевод в истории кошелька
-        let out = z.outgoing().unwrap();
-        assert_eq!((out[0].txid.as_str(), out[0].fee), ("t1", 2000));
+        let inc = z.incoming().unwrap();
+        assert_eq!((inc[0].txid.as_str(), inc[0].memo.as_str()), ("t1", "INV:abc"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

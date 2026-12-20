@@ -27,7 +27,6 @@
   <nav class="nav" aria-label="Разделы">
     <a href="#/kassa" data-view="kassa">Касса</a>
     <a href="#/invoices" data-view="invoices">Счета<span class="count" id="navOpen"></span></a>
-    <a href="#/sent" data-view="sent">Переводы</a>
     <a href="#/settings" data-view="settings">Настройки</a>
   </nav>
   <div class="top-info">
@@ -47,9 +46,9 @@
     <div class="desk">
       <div class="col">
         <form class="composer" id="composer" autocomplete="off">
-          <label class="sr" for="q">Что сделать</label>
+          <label class="sr" for="q">Счёт фразой</label>
           <input id="q" type="text" maxlength="300" spellcheck="false" placeholder="Например: счёт на 0.005 за латте">
-          <button class="btn btn-dark" id="go" type="submit">Выполнить</button>
+          <button class="btn btn-dark" id="go" type="submit">Выставить</button>
         </form>
         <p class="form-error" id="error" role="alert" hidden></p>
         <div class="understood" id="understood" aria-live="polite"></div>
@@ -118,20 +117,6 @@
             </div>
           </div>
 
-          <!-- черновик перевода -->
-          <div class="pane" data-pane="draft">
-            <div class="t-head"><span class="muted">Перевод</span><span class="badge wait">Ждёт подтверждения</span></div>
-            <p class="t-desc">Кому: <b id="drTo"></b> <span class="muted" id="drAddr"></span></p>
-            <p class="t-main"><span id="drAmount"></span> <small>ZEC</small></p>
-            <p class="t-sub" id="drSub"></p>
-            <ul class="checks" id="drChecks"></ul>
-            <p class="refuse" id="drBlocked" hidden>Не отправлю: есть непройденные проверки</p>
-            <div class="t-actions">
-              <button class="btn btn-accent grow" id="sendBtn" type="button"></button>
-              <button class="btn btn-ghost" data-reset type="button">Отмена</button>
-            </div>
-          </div>
-
           <!-- готово -->
           <div class="pane" data-pane="done">
             <div class="done">
@@ -164,12 +149,6 @@
     <div class="card table" id="invTable"></div>
   </section>
 
-  <!-- ПЕРЕВОДЫ -->
-  <section class="view" data-view="sent" aria-labelledby="h-sent" hidden>
-    <h1 id="h-sent">Переводы</h1>
-    <div class="card table" id="sentTable"></div>
-  </section>
-
   <!-- НАСТРОЙКИ -->
   <section class="view" data-view="settings" aria-labelledby="h-set" hidden>
     <h1 id="h-set">Настройки</h1>
@@ -190,14 +169,6 @@
     </form>
     <div class="card table" id="menuTable"></div>
 
-    <h2>Контакты для переводов</h2>
-    <form class="card form" id="contactForm" autocomplete="off">
-      <label><span>Имя</span><input id="cName" maxlength="40" required placeholder="Ержан"></label>
-      <label class="grow"><span>Адрес testnet</span><input id="cAddr" required spellcheck="false" placeholder="utest1…"></label>
-      <button class="btn btn-dark" type="submit">Добавить</button>
-      <p class="form-error" id="contactError" role="alert" hidden></p>
-    </form>
-    <div class="card table" id="conTable"></div>
   </section>
 </main>
 

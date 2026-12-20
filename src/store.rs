@@ -233,24 +233,6 @@ impl Invoice {
     }
 }
 
-/// Отправленный нами перевод — для истории на экране.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Sent {
-    /// Пусто, пока перевод «под вопросом».
-    pub txid: String,
-    pub to_label: String,
-    pub to: String,
-    pub zats: u64,
-    pub memo: String,
-    pub at: u64,
-    /// Настоящая комиссия сети, если кошелёк её назвал.
-    #[serde(default)]
-    pub fee: Option<u64>,
-    /// Кошелёк сорвался после команды «отправить»: неизвестно, ушёл ли перевод.
-    #[serde(default)]
-    pub unknown: bool,
-}
-
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -377,24 +359,6 @@ impl Store {
     pub fn save_invoices(&self, v: &[Invoice]) -> Result<()> {
         self.write("invoices.json", &v)
     }
-    pub fn contacts(&self) -> Result<BTreeMap<String, String>> {
-        self.read("contacts.json")
-    }
-    pub fn save_contacts(&self, v: &BTreeMap<String, String>) -> Result<()> {
-        self.write("contacts.json", v)
-    }
-    pub fn sent(&self) -> Result<Vec<Sent>> {
-        self.read("sent.json")
-    }
-    pub fn push_sent(&self, s: Sent) -> Result<()> {
-        let mut all = self.sent()?;
-        all.push(s);
-        self.write("sent.json", &all)
-    }
-    pub fn save_sent(&self, all: &[Sent]) -> Result<()> {
-        self.write("sent.json", &all)
-    }
-
     pub fn menu(&self) -> Result<Option<Vec<Product>>> {
         if !self.dir.join("menu.json").exists() {
             return Ok(None);

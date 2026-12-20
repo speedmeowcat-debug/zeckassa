@@ -5,13 +5,10 @@
 // но всё живёт в браузере: демо-кошелёк, счета, меню и курс хранятся в localStorage.
 // Деньги не переводятся, транзакции ненастоящие. Настоящий testnet — только в Rust-версии
 // (`cargo run -- --wallet zingo serve`). Логика повторяет src/intent.rs, src/store.rs,
-// src/agent.rs; адреса проверяются упрощённо (по префиксу), без библиотеки zcash_address.
+// src/agent.rs. Касса только принимает оплату: переводов людям нет ни здесь, ни в Rust.
 
 (() => {
 const ZAT = 100000000;
-const FEE = 10000;
-const MAX_ZATS = 50000000; // лимит 0.5 ZEC, как --max по умолчанию
-const DRAFT_TTL = 180;
 // Как в src/agent.rs: курс для новой суммы не старше минуты; без рынка годится курс до 5 минут;
 // подтвердить сумму можно 90 секунд; сумма счёта в тенге действует 5 минут; оплата
 // в пределах 2 минут после срока не считается поздней.
@@ -22,12 +19,6 @@ const STATE_KEY = "zeckassa-demo-state";
 
 const DEMO_ADDRESS =
   "utest1ha80dvttmyy87nfdl4jgjqlpmwd3e66tq53tpxz75my06w985p3dl3k0xmsgh0ye9cvr86z3met06kqt0zqqlrkj43hwr7w5mspm2a78";
-const DEMO_CONTACTS = {
-  "Айдар": "utest1dgxp9ecyjckf62qra442g6dhhsgn6eer85eje7d279zjnyawqmh8dp70lrx82advlw5es3d5c3meyh39rc50c55xyeh6clmugg5hgwga",
-  "Кофейня Достык": "utest1hyrg6enrj07vzm93hj8r469gfgp29rvkwqpsk3q5x6e4s60ur266sdwtaweyqqzs8dt79lsewekfecgzpe59zr2p97e3nqllkq9syluc",
-  "Маша": "utest1523kueaeafz828u99ufhjg9jszcnstze8mp7m55jmrst4l8p3xasaysnepgpas2gw738zllugq4gp46recw5emw2vtdh0qh0jyqw7fpa",
-};
-
 class ApiError extends Error {
   constructor(msg, status = 400) { super(msg); this.status = status; }
 }
@@ -65,22 +56,6 @@ function kztToZats(kzt, rate) {
 
 // ------------------------------------------------------------------ адреса (address.rs, упрощённо)
 
-const ADDR_PREFIXES = ["u1", "utest1", "zs1", "ztestsapling1", "t1", "t3", "tm", "t2", "tex1", "textest1"];
-
-function looksLikeAddress(s) {
-  s = s.trim();
-  return s.length > 30 && /^[A-Za-z0-9]+$/.test(s) && ADDR_PREFIXES.some((p) => s.startsWith(p));
-}
-
-/** Сеть и тип по префиксу. В Rust-версии адрес полностью разбирает zcash_address. */
-function checkAddress(s) {
-  s = s.trim();
-  if (!looksLikeAddress(s)) bail("это не адрес Zcash");
-  if (/^(u1|zs1|t1|t3|tex1)/.test(s)) bail("адрес из основной сети (mainnet), а касса работает в тестовой сети (testnet)");
-  if (/^(utest1|ztestsapling1)/.test(s)) return { shielded: true };
-  return { shielded: false };
-}
-
 function short(s) {
   const c = Array.from(s);
   if (c.length <= 22) return s;
@@ -89,10 +64,10 @@ function short(s) {
 
 // ------------------------------------------------------------------ фразы (intent.rs)
 
-const PAY_WORDS = ["оплат", "заплат", "плати", "скин", "кинь", "переве", "перевод", "отправ", "send", "pay", "transfer", "төле", "жібер", "аудар"];
+const TRANSFER_WORDS = ["оплат", "заплат", "плати", "скин", "кинь", "переве", "перевод", "отправ", "send", "pay", "transfer", "төле", "жібер", "аудар"];
 const INVOICE_WORDS = ["выстав", "счет", "счёт", "invoice", "request", "запрос"];
 const NOTE_MARKERS = ["за", "for", "на"];
-const STOP_WORDS = ["мне", "пожалуйста", "плиз", "please", "по", "на", "to", "the", "my", "мой", "моей", "моему", "срочно", "сейчас", "ему", "ей", "им", "a", "an", "и", "чтобы", "zcash"];
+const TRANSFER_REFUSED = "касса только принимает оплату: переводы людям в ней не делаются. Чтобы выставить счёт, напиши например «счёт на 1500 тг за латте»";
 const TENGE = ["тг", "тенге", "теңге", "kzt", "tenge", "₸"];
 
 const isAlnum = (c) => /[\p{L}\p{N}]/u.test(c);
@@ -133,43 +108,17 @@ function tengeAmount(ws, idx, amount) {
   bail("сумму в тенге напиши целым числом, например 1500 тг");
 }
 
-function classify(text) {
+// Какое ключевое слово первое: «выстави счёт» — счёт, «скинь…», «оплати счёт» — перевод.
+function firstKeyword(text) {
   for (const w0 of words(text)) {
     const w = clean(w0).toLowerCase();
-    if (startsAny(w, PAY_WORDS)) return "pay";
+    if (startsAny(w, TRANSFER_WORDS)) return "transfer";
     if (startsAny(w, INVOICE_WORDS)) return "invoice";
   }
   return null;
 }
 
-const ENDINGS = ["ому", "ему", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й"];
-function stem(word) {
-  const w = word.toLowerCase();
-  for (const e of ENDINGS) {
-    if (w.endsWith(e)) {
-      const base = w.slice(0, w.length - e.length);
-      if (Array.from(base).length >= 3) return base;
-    }
-  }
-  return w;
-}
-// «Али», «Аня»: окончание не отрезать — только точное совпадение, иначе «Али» станет «Алия»
-function tooShortToStem(w) {
-  w = w.toLowerCase();
-  return ENDINGS.some((e) => w.endsWith(e) && Array.from(w.slice(0, w.length - e.length)).length < 3) && stem(w) === w;
-}
-// «Аня» → «Ане», «Аню»; «Али» сюда не попадает
-const shortNameCase = (n, f) => n.length === 3 && f.length === 3 && n.slice(0, 2) === f.slice(0, 2) && "ая".includes(n[2]) && "еую".includes(f[2]);
-function sameWord(a, b) {
-  a = a.toLowerCase(); b = b.toLowerCase();
-  if (a === b) return true;
-  if (tooShortToStem(a) || tooShortToStem(b)) return shortNameCase(a, b) || shortNameCase(b, a);
-  // основы совпадают целиком: «Машхуру» — не «Маша», «Айдарбеку» — не «Айдар»
-  const sa = stem(a), sb = stem(b);
-  return Array.from(sa).length >= 3 && sa === sb;
-}
-
-const NEGATIONS = ["не", "нельзя", "ненадо", "not", "don't", "dont", "never", "жіберме", "төлеме", "аударма", "емес"];
+const NEGATIONS = ["не", "нельзя", "ненадо", "not", "don't", "dont", "never", "емес"];
 const negated = (ws) => ws.some((w) => NEGATIONS.includes(clean(w).toLowerCase().replace("’", "'")));
 
 // «1 500 тг», «30 000 ₸» → «1500», «30000»
@@ -194,7 +143,7 @@ function hasCurrency(ws, i) {
 }
 
 // Какое число — сумма: с валютой, потом после «на», иначе единственное до «за». Иначе переспросить.
-function pickAmount(ws, action) {
+function pickAmount(ws) {
   const noteAt = ws.findIndex((w) => ["за", "for"].includes(clean(w).toLowerCase()));
   const all = [];
   ws.forEach((w, i) => { const a = amountIn(w); if (a) all.push({ ...a, i }); });
@@ -204,7 +153,7 @@ function pickAmount(ws, action) {
   const nums = all.filter((n) => noteAt < 0 || n.i < noteAt);
   if (!nums.length) bail("не вижу сумму: напиши её цифрами, например 0.05 или 1500 тг");
   // в счёте число без валюты прямо перед словом («на 2 латте») — количество, а не сумма
-  if (action === "invoice" && nums.length === 1) {
+  if (nums.length === 1) {
     const next = ws[nums[0].i + 1] !== undefined ? clean(ws[nums[0].i + 1]).toLowerCase() : "";
     if (/^\p{L}/u.test(next) && !["за", "for"].includes(next)) bail("не понял, «" + ws[nums[0].i] + "» — это сумма или количество? Добавь валюту: например 0.01 ZEC или 3000 тг");
   }
@@ -213,37 +162,18 @@ function pickAmount(ws, action) {
   if (nums.length === 1) return nums[0];
   bail("не понял, какое число — сумма. Добавь валюту: например 0.01 ZEC или 3000 тг");
 }
-function nameInText(name, text) {
-  const ws = words(text).map(clean);
-  const parts = words(name);
-  return parts.length > 0 && parts.every((p) => ws.some((w) => sameWord(p, w)));
-}
-
-// «Маше Ивановой» — это «Маша Иванова», а не «Маша». Несколько получателей — переспросить.
-function matchContact(contacts, text) {
-  const hits = contacts.filter((c) => nameInText(c, text));
-  const best = hits.filter((c) => !hits.some((o) => words(o).length > words(c).length && nameInText(c, o)));
-  if (best.length > 1) bail("во фразе несколько получателей: " + best.map((c) => "«" + c + "»").join(", ") + ". Оставь одного");
-  if (!best.length) return null;
-  const ws = words(text).map(clean), known = (w) => words(best[0]).some((p) => sameWord(p, w));
-  ws.forEach((w, i) => {
-    const next = ws[i + 1];
-    if (next && known(w) && /^\p{Lu}\p{L}*$/u.test(next) && !isCurrency(next.toLowerCase()) && !known(next))
-      bail("«" + w + " " + next + "» нет в контактах, есть только «" + best[0] + "». Добавь контакт или напиши имя как в контактах");
-  });
-  return best[0];
-}
-
-function rules(text, contacts) {
+function rules(text) {
   const ws = joinDigitGroups(text);
-  if (!ws.length) bail("напиши, что сделать: например «выстави счёт на 0.05 за латте»");
-  const action = classify(text);
-  if (!action) bail("не понял, это счёт или перевод. Начни с «выстави счёт…» или «скинь…»");
+  if (!ws.length) bail("напиши, на какую сумму счёт: например «счёт на 1500 тг за латте»");
+  const kw = firstKeyword(text);
+  if (kw === "transfer") bail(TRANSFER_REFUSED);
   if (negated(ws)) bail("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
-  if (startsAny(clean(ws[0]).toLowerCase(), ["отмен", "cancel", "стоп", "stop"])) bail("фразой ничего не отменяю. Счёт отменяется крестиком на его карточке, а отправленный перевод отменить нельзя");
+  if (startsAny(clean(ws[0]).toLowerCase(), ["отмен", "cancel", "стоп", "stop"])) bail("фразой ничего не отменяю. Счёт отменяется крестиком на его карточке");
   if (ws.some((w) => /^[^\p{L}\p{N}\-−–]*[-−–][0-9]/u.test(w))) bail("сумма не может быть отрицательной");
-  const found = pickAmount(ws, action);
+  const found = pickAmount(ws);
   const amountIdx = found.i;
+  // без слова «счёт» сумма должна быть с валютой: «латте 1500 тг» — да, «привет 5» — нет
+  if (kw === null && !hasCurrency(ws, amountIdx)) bail("не понял фразу. Начни со «счёт на…»: например «счёт на 1500 тг за латте»");
   const kzt = tengeAmount(ws, amountIdx, found.text);
   const zats = kzt !== null ? 0 : found.zats;
 
@@ -256,28 +186,7 @@ function rules(text, contacts) {
   const noteWords = noteStart < 0 ? [] : ws.map((w, j) => [w, j]).slice(noteStart + 1)
     .filter(([w, j]) => j !== amountIdx && !isCurrency(clean(w).toLowerCase())).map(([w]) => clean(w)).filter((w) => w !== "");
   while (noteWords.length && ["на", "on"].includes(noteWords[noteWords.length - 1].toLowerCase())) noteWords.pop();
-  const note = noteWords.join(" ");
-
-  let recipient = null;
-  if (action === "pay") {
-    const head = ws.slice(0, noteStart < 0 ? ws.length : noteStart);
-    const addr = ws.map(clean).find((w) => looksLikeAddress(w));
-    if (addr) recipient = addr;
-    else {
-      const best = matchContact(contacts, head.join(" "));
-      if (best) recipient = best;
-      else {
-        const w = head.map(clean).find((w) => {
-          const lw = w.toLowerCase();
-          return lw !== "" && !amountIn(w) && !isCurrency(lw) && !startsAny(lw, PAY_WORDS) && !startsAny(lw, INVOICE_WORDS)
-            && !STOP_WORDS.includes(lw) && !lw.startsWith("inv:") && Array.from(w).every(isAlpha);
-        });
-        if (w) recipient = w;
-      }
-    }
-    if (!recipient) bail("кому перевести? Напиши имя из контактов или адрес");
-  }
-  return { action, amount: found.text, zats, recipient, note, source: "правила", kzt };
+  return { amount: found.text, zats, note: noteWords.join(" "), source: "правила", kzt };
 }
 
 // ------------------------------------------------------------------ счета (store.rs)
@@ -426,8 +335,7 @@ function seedMenu() {
 function freshState() {
   return {
     wallet: { address: DEMO_ADDRESS, balance: 2 * ZAT, incoming: [] },
-    contacts: { ...DEMO_CONTACTS },
-    invoices: [], sent: [], drafts: {},
+    invoices: [],
     menu: seedMenu(),
     rate: { kzt_per_zec: 0, updated: 0, source: "" },
     quotes: {},
@@ -460,19 +368,14 @@ function withState(fn) {
 
 // ------------------------------------------------------------------ касса (agent.rs)
 
-const contactNames = (st) => Object.keys(st.contacts).sort();
-
 function priced(st, i) {
   if (i.kzt !== null) { i.zats = kztToZats(i.kzt, marketRate(st).kzt_per_zec); i.amount = fmtZec(i.zats); }
   return i;
 }
 
 function understand(st, text) {
-  try {
-    const i = rules(text, contactNames(st));
-    if (i.kzt !== null) return priced(st, i);
-  } catch (_) { /* ниже повторим и вернём ошибку */ }
-  return rules(text, contactNames(st));
+  const i = rules(text);
+  return i.kzt !== null ? priced(st, i) : i;
 }
 
 // Курс для новой суммы: рыночный не старше минуты (его заранее подтягивает rateIfStale),
@@ -551,38 +454,6 @@ function describe(lines) {
   return Array.from(d).length > 80 ? Array.from(d).slice(0, 78).join("") + "…" : d;
 }
 
-function resolve(st, recipient) {
-  if (looksLikeAddress(recipient)) return [short(recipient), recipient];
-  if (Object.hasOwn(st.contacts, recipient)) return [recipient, st.contacts[recipient]];
-  // названа часть имени («Нурлану»): годится, только если такой контакт один
-  const hits = contactNames(st).filter((name) => nameInText(recipient, name));
-  if (hits.length === 1) return [hits[0], st.contacts[hits[0]]];
-  if (hits.length > 1) bail("таких контактов несколько: " + hits.map((n) => "«" + n + "»").join(", ") + ". Напиши имя полностью");
-  bail("«" + recipient + "» нет в контактах. Добавь адрес в контакты или напиши адрес прямо во фразе");
-}
-
-function draft(st, i) {
-  if (!i.recipient) bail("не указан получатель");
-  const [toLabel, to] = resolve(st, i.recipient);
-  const checked = checkAddress(to);
-  const checks = [
-    { label: "Адрес из тестовой сети", ok: true },
-    { label: checked.shielded ? "Перевод скрытый: сумму и заметку никто не увидит" : "Адрес открытый: перевод будет виден всем", ok: checked.shielded },
-    { label: "Не больше лимита " + fmtZec(MAX_ZATS) + " ZEC за раз", ok: i.zats <= MAX_ZATS },
-    { label: "Хватает денег (с комиссией до " + fmtZec(FEE) + " ZEC)", ok: st.wallet.balance >= i.zats + FEE },
-    { label: "Сумма и получатель взяты из твоей фразы", ok: true },
-  ];
-  const d = {
-    id: newId(), to_label: toLabel, to, to_short: short(to), zats: i.zats, amount: fmtZec(i.zats), fee: "до " + fmtZec(FEE),
-    memo: Array.from(i.note).slice(0, 200).join(""), checks, blocked: checks.some((c) => !c.ok), expires: now() + DRAFT_TTL,
-  };
-  for (const [k, v] of Object.entries(st.drafts)) if (v.expires <= now()) delete st.drafts[k];
-  st.drafts[d.id] = d;
-  return d;
-}
-
-const sentView = (s) => ({ txid: s.txid, to_label: s.to_label, amount: fmtZec(s.zats), memo: s.memo, at: s.at, explorer: null, fee: fmtZec(s.fee || FEE), unknown: false });
-
 function findInvoice(st, id) {
   return st.invoices.find((i) => i.id === id) || bail("нет счёта " + id, 404);
 }
@@ -599,7 +470,6 @@ function activity(st) {
     events.push({ kind: "created", at: i.created, title: i.description, amount, invoice: i.id });
     if (i.status === "paid" && i.paid_at) events.push({ kind: "paid", at: i.paid_at, title: i.description, amount: fmtZec(i.paid_zats), invoice: i.id });
   }
-  for (const s of st.sent) events.push({ kind: "sent", at: s.at, title: s.to_label, amount: fmtZec(s.zats), invoice: null });
   const rank = (e) => (e.kind === "created" ? 1 : 0);
   events.sort((a, b) => b.at - a.at || rank(a) - rank(b));
   const paidToday = st.invoices.filter((i) => i.status === "paid" && i.paid_at && day(i.paid_at) === today);
@@ -608,7 +478,6 @@ function activity(st) {
     today_in_kzt: paidToday.reduce((s, i) => s + (i.kzt || 0), 0),
     today_paid: paidToday.length,
     open: st.invoices.filter((i) => ["open", "partial", "expired"].includes(statusAt(i, now()))).length,
-    sent_today: fmtZec(st.sent.filter((s) => day(s.at) === today).reduce((s, x) => s + x.zats, 0)),
     events: events.slice(0, 40),
   };
 }
@@ -656,15 +525,14 @@ async function route(method, path, body, query) {
   const get = method === "GET", post = method === "POST";
   if (get && path === "/api/status") return withState((st) => ({
     wallet: "demo", network: "testnet", address: st.wallet.address, address_short: short(st.wallet.address),
-    balance: fmtZec(st.wallet.balance), max: fmtZec(MAX_ZATS), llm: false,
+    balance: fmtZec(st.wallet.balance), llm: false,
   }));
   if (post && path === "/api/understand") return withState((st) => understand(st, String(body.text || "")));
   if (post && path === "/api/ask") return withState((st) => {
     const i = understand(st, String(body.text || ""));
-    const understood = { action: i.action, amount: i.amount, recipient: i.recipient, note: i.note, source: i.source, kzt: i.kzt, llm_note: null };
-    if (i.action === "invoice" && i.kzt !== null) return { type: "quote", quote: newQuote(st, i.kzt, i.note.trim() || "оплата", [], null), understood };
-    if (i.action === "invoice") return { type: "invoice", invoice: invoiceZec(st, i.zats, i.note), understood };
-    return { type: "pay", draft: draft(st, i), understood };
+    const understood = { amount: i.amount, note: i.note, source: i.source, kzt: i.kzt, llm_note: null };
+    if (i.kzt !== null) return { type: "quote", quote: newQuote(st, i.kzt, i.note.trim() || "оплата", [], null), understood };
+    return { type: "invoice", invoice: invoiceZec(st, i.zats, i.note), understood };
   });
   if (path === "/api/invoices") {
     if (get) return withState((st) => st.invoices.map(invoiceView).reverse());
@@ -711,35 +579,6 @@ async function route(method, path, body, query) {
     return invoiceView(inv);
   });
   if (get && path === "/api/activity") return withState((st) => { poll(st); return activity(st); });
-  if (post && (m = path.match(/^\/api\/drafts\/([^/]+)\/send$/))) return withState((st) => {
-    const id = decodeURIComponent(m[1]);
-    const d = st.drafts[id];
-    if (!d) bail("черновик устарел или уже отправлен — повтори фразу");
-    delete st.drafts[id];
-    if (d.expires < now()) bail("черновик устарел — повтори фразу");
-    if (d.blocked) bail("этот перевод заблокирован проверками");
-    if (!checkAddress(d.to).shielded) bail("открытые адреса запрещены");
-    if (d.zats > MAX_ZATS) bail("сумма больше лимита");
-    const need = d.zats + FEE;
-    if (st.wallet.balance < need) bail("не хватает денег: на счету " + fmtZec(st.wallet.balance) + ", нужно " + fmtZec(need));
-    st.wallet.balance -= need;
-    const s = { txid: fakeTxid(), to_label: d.to_label, to: d.to, zats: d.zats, memo: d.memo, at: now() };
-    st.sent.push(s);
-    return sentView(s);
-  });
-  if (get && path === "/api/sent") return withState((st) => st.sent.map(sentView).reverse());
-  if (path === "/api/contacts") {
-    if (get) return withState((st) => contactNames(st).map((name) => ({ name, short: short(st.contacts[name]), address: st.contacts[name] })));
-    if (post) return withState((st) => {
-      const name = String(body.name || "").trim();
-      if (!name || Array.from(name).length > 40) bail("имя от 1 до 40 символов");
-      checkAddress(String(body.address || ""));
-      const old = Object.keys(st.contacts).find((k) => nameInText(k, name) && nameInText(name, k));
-      if (old) bail("контакт «" + old + "» уже есть. Выбери другое имя");
-      st.contacts[name] = String(body.address).trim();
-      return { ok: true };
-    });
-  }
   if (path === "/api/menu") {
     if (get) return withState((st) => menuView(st));
     if (post) return withState((st) => {

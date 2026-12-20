@@ -228,22 +228,6 @@ h2 { margin: 32px 0 12px; font-size: 18px; font-weight: 600; }
 .expired { margin-top: 20px; padding: 20px; border-radius: var(--r-l); background: var(--sunk); text-align: center; }
 .expired p { margin: 0 0 14px; color: var(--text-2); font-size: 15px; }
 
-.checks { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 8px; font-size: 14px; color: var(--text-2); }
-.checks li { display: flex; gap: 10px; align-items: flex-start; }
-.ticket[data-pane="draft"] .checks li { animation: rise .4s var(--ease) both; }
-.ticket[data-pane="draft"] .checks li:nth-child(2) { animation-delay: .05s; }
-.ticket[data-pane="draft"] .checks li:nth-child(3) { animation-delay: .1s; }
-.ticket[data-pane="draft"] .checks li:nth-child(4) { animation-delay: .15s; }
-.ticket[data-pane="draft"] .checks li:nth-child(5) { animation-delay: .2s; }
-.checks li::before {
-  content: ""; flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%;
-  background: var(--green-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-6.5' fill='none' stroke='%231f8a57' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 13px no-repeat;
-}
-.checks li.no { color: var(--red); }
-.checks li.no::before {
-  background: var(--red-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.5 6.5l7 7M13.5 6.5l-7 7' fill='none' stroke='%23c4432f' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 13px no-repeat;
-}
-.refuse { margin: 12px 0 0; color: var(--red); font-size: 14px; font-weight: 500; }
 
 .done { display: flex; flex-direction: column; align-items: center; text-align: center; flex: 1; }
 .done-ico { margin-top: 48px; width: 64px; height: 64px; border-radius: 50%; background: var(--green-bg); color: var(--green); display: grid; place-items: center; }
@@ -286,8 +270,6 @@ button.tr:hover { background: #fcfbf9; }
 .tr .c-st { justify-self: start; }
 .tr .c-when { color: var(--text-3); font-size: 14px; text-align: right; }
 .sum-sub { display: block; color: var(--text-3); font-size: 13px; font-weight: 400; }
-.tr-sent { grid-template-columns: 1fr 1fr 170px 130px; }
-.tr-con { grid-template-columns: 200px 1fr; }
 .tr-menu { grid-template-columns: 1fr 140px 160px 110px; }
 .tr-menu .c-when { justify-self: end; }
 .tr-menu .btn { height: 34px; padding: 0 12px; font-size: 14px; }
@@ -335,7 +317,7 @@ button.tr:hover { background: #fcfbf9; }
   .composer input { padding: 8px 10px; }
   .composer .btn { width: 100%; }
   .t-main { font-size: 36px; }
-  .tr, .tr-sent, .tr-con { grid-template-columns: 1fr auto; }
+  .tr { grid-template-columns: 1fr auto; }
   .tr .c-id, .tr .c-when { display: none; }
   /* статус счёта на телефоне — второй строкой под названием */
   .tr-inv .c-st { grid-column: 1; grid-row: 2; }
@@ -358,6 +340,3 @@ button.tr:hover { background: #fcfbf9; }
   .done-ico .ico { stroke-dashoffset: 0; }
 }
 
-/* текстовая кнопка внутри строки таблицы */
-.link { border: 0; background: none; padding: 0; color: var(--text-2); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
-.link:hover { color: var(--text); }
