@@ -868,8 +868,27 @@ pub mod tests {
         let url = format!("http://{}", l.local_addr().unwrap());
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
-                let mut buf = [0u8; 65536];
-                let _ = c.read(&mut buf);
+                // Дочитываем запрос целиком (заголовки и тело), иначе клиент может получить
+                // обрыв соединения, ещё не отправив тело, и тест иногда падает.
+                let mut req = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    let Ok(n) = c.read(&mut buf) else { break };
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text[..end]
+                            .lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                            .unwrap_or(0);
+                        if req.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
                 let content = r#"{"amount":"0.1","note":"кофе"}"#;
                 let body = serde_json::json!({ "message": { "content": content } }).to_string();
                 let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
