@@ -1,223 +1,223 @@
 1
-00:00:00,800 --> 00:00:04,180
+00:00:00,800 --> 00:00:04,691
 This is ZecKassa: a private point of sale for cafés,
 
 2
-00:00:04,180 --> 00:00:05,155
+00:00:04,691 --> 00:00:05,814
 built on Zcash.
 
 3
-00:00:05,155 --> 00:00:07,300
+00:00:05,814 --> 00:00:08,283
 Prices in tenge, payments in ZEC,
 
 4
-00:00:07,300 --> 00:00:08,600
+00:00:08,283 --> 00:00:09,780
 and nothing exposed.
 
 5
-00:00:09,600 --> 00:00:14,537
+00:00:10,030 --> 00:00:13,239
 When you pay by card, the bank learns what you bought,
 
 6
-00:00:14,537 --> 00:00:16,000
+00:00:13,239 --> 00:00:14,190
 where, and when.
 
 7
-00:00:16,400 --> 00:00:18,566
+00:00:16,400 --> 00:00:18,741
 Pay with a typical cryptocurrency,
 
 8
-00:00:18,566 --> 00:00:22,135
+00:00:18,741 --> 00:00:22,596
 and it's worse: every amount and every address sits on a
 
 9
-00:00:22,135 --> 00:00:23,600
+00:00:22,596 --> 00:00:24,180
 public ledger, forever.
 
 10
-00:00:24,600 --> 00:00:25,964
+00:00:24,600 --> 00:00:25,975
 ZecKassa fixes that.
 
 11
-00:00:25,964 --> 00:00:30,126
+00:00:25,975 --> 00:00:30,170
 The menu is priced in tenge, the customer pays by QR from any
 
 12
-00:00:30,126 --> 00:00:33,400
+00:00:30,170 --> 00:00:33,470
 Zcash wallet, and the payment is fully shielded.
 
 13
-00:00:35,000 --> 00:00:37,021
+00:00:35,000 --> 00:00:36,080
 Here's the register.
 
 14
-00:00:37,021 --> 00:00:41,063
+00:00:36,080 --> 00:00:38,240
 The cashier taps two lattes and a samsa:
 
 15
-00:00:41,063 --> 00:00:44,600
+00:00:38,240 --> 00:00:40,130
 three thousand eight hundred tenge.
 
 16
-00:00:45,200 --> 00:00:49,018
+00:00:45,200 --> 00:00:48,357
 Before issuing the invoice, ZecKassa checks a fresh CoinGecko
 
 17
-00:00:49,018 --> 00:00:51,021
+00:00:48,357 --> 00:00:50,013
 rate, never older than a minute,
 
 18
-00:00:51,021 --> 00:00:53,400
+00:00:50,013 --> 00:00:51,980
 and locks the amount for five minutes.
 
 19
-00:00:54,200 --> 00:00:58,186
+00:00:54,200 --> 00:00:57,881
 One tap, and the QR is ready: a standard ZIP-321 payment link,
 
 20
-00:00:58,186 --> 00:01:01,400
+00:00:57,881 --> 00:01:00,850
 with the invoice number inside the encrypted memo.
 
 21
-00:01:03,000 --> 00:01:07,027
+00:01:03,000 --> 00:01:05,621
 The customer scans it with their own wallet.
 
 22
-00:01:07,027 --> 00:01:11,878
+00:01:05,621 --> 00:01:08,779
 Amount, address and memo are filled in automatically.
 
 23
-00:01:11,878 --> 00:01:13,800
+00:01:08,779 --> 00:01:10,030
 They just press send.
 
 24
-00:01:14,600 --> 00:01:20,200
+00:01:14,600 --> 00:01:17,100
 The money travels as a shielded transaction.
 
 25
-00:01:20,600 --> 00:01:23,678
+00:01:20,600 --> 00:01:22,903
 Within seconds the register spots it,
 
 26
-00:01:23,678 --> 00:01:27,506
+00:01:22,903 --> 00:01:25,766
 matches the invoice number, and marks it paid.
 
 27
-00:01:27,506 --> 00:01:31,000
+00:01:25,766 --> 00:01:28,380
 A moment later, it's confirmed in a block.
 
 28
-00:01:32,800 --> 00:01:35,432
+00:01:32,800 --> 00:01:34,896
 Here's what the blockchain sees:
 
 29
-00:01:35,432 --> 00:01:38,064
+00:01:34,896 --> 00:01:36,993
 a transaction, and nothing else.
 
 30
-00:01:38,064 --> 00:01:40,942
+00:01:36,993 --> 00:01:39,286
 No amount, no sender, no recipient,
 
 31
-00:01:40,942 --> 00:01:41,600
+00:01:39,286 --> 00:01:39,810
 no memo.
 
 32
-00:01:42,000 --> 00:01:46,340
+00:01:42,000 --> 00:01:44,513
 Only the register, with its own viewing key,
 
 33
-00:01:46,340 --> 00:01:49,200
+00:01:44,513 --> 00:01:46,170
 can read the order behind it.
 
 34
-00:01:50,800 --> 00:01:53,371
+00:01:50,800 --> 00:01:52,707
 ZecKassa is built for Kazakhstan.
 
 35
-00:01:53,371 --> 00:01:57,343
+00:01:52,707 --> 00:01:55,654
 The cashier can type an invoice as a simple phrase,
 
 36
-00:01:57,343 --> 00:01:58,200
+00:01:55,654 --> 00:01:56,290
 in Russian,
 
 37
-00:01:58,600 --> 00:01:59,615
+00:01:58,600 --> 00:01:59,388
 or in Kazakh.
 
 38
-00:01:59,615 --> 00:02:02,580
+00:01:59,388 --> 00:02:01,691
 The interface ships in both languages.
 
 39
-00:02:02,580 --> 00:02:05,000
+00:02:01,691 --> 00:02:03,570
 English is only for this video.
 
 40
-00:02:05,600 --> 00:02:11,054
+00:02:05,600 --> 00:02:09,145
 Phrases are parsed locally, and even an optional AI model can
 
 41
-00:02:11,054 --> 00:02:13,200
+00:02:09,145 --> 00:02:10,540
 never change the amount.
 
 42
-00:02:14,400 --> 00:02:16,600
+00:02:14,400 --> 00:02:16,487
 It's a register, not a wallet.
 
 43
-00:02:16,600 --> 00:02:19,900
+00:02:16,487 --> 00:02:19,617
 It only receives money; ask it to send funds,
 
 44
-00:02:19,900 --> 00:02:21,000
+00:02:19,617 --> 00:02:20,660
 and it refuses.
 
 45
-00:02:21,200 --> 00:02:23,842
+00:02:21,200 --> 00:02:23,389
 Every rule is enforced in code:
 
 46
-00:02:23,842 --> 00:02:26,483
+00:02:23,389 --> 00:02:25,578
 fresh rates, expiring QR codes,
 
 47
-00:02:26,483 --> 00:02:31,000
+00:02:25,578 --> 00:02:29,320
 one transaction per invoice, shielded addresses only.
 
 48
-00:02:32,600 --> 00:02:35,664
+00:02:32,600 --> 00:02:35,889
 Under the hood: Rust, the zingo light wallet,
 
 49
-00:02:35,664 --> 00:02:39,000
+00:02:35,889 --> 00:02:39,470
 and lightwalletd, reached through the Nym mixnet.
 
 50
-00:02:39,200 --> 00:02:41,868
-We tested it on the real Zcash testnet:
+00:02:39,720 --> 00:02:43,344
+We tested it on the real Zcash testnet with TAZ test coins:
 
 51
-00:02:41,868 --> 00:02:44,400
+00:02:43,344 --> 00:02:45,616
 invoices paid from a separate wallet,
 
 52
-00:02:44,400 --> 00:02:47,000
+00:02:45,616 --> 00:02:47,950
 detected automatically, and confirmed.
 
 53
-00:02:48,800 --> 00:02:52,153
+00:02:48,800 --> 00:02:51,691
 ZecKassa. Prices in tenge, paid in ZEC,
 
 54
-00:02:52,153 --> 00:02:53,528
+00:02:51,691 --> 00:02:52,877
 nothing exposed.
 
 55
-00:02:53,528 --> 00:02:56,881
+00:02:52,877 --> 00:02:55,768
 The code is open, and the demo is live.
 
 56
-00:02:56,881 --> 00:02:58,600
+00:02:55,768 --> 00:02:57,250
 Thanks for watching.

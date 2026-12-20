@@ -1,26 +1,106 @@
 {
-  "voice": "Kore",
-  "style": "Read this like a calm, confident product demo narrator. Natural pace, warm, clear, not salesy.",
+  "model": "gemini-3.8-flash-tts",
+  "voice": "Achird",
   "segments": [
-    { "start": 0.8, "end": 8.6, "text": "This is ZecKassa: a private point of sale for cafés, built on Zcash. Prices in tenge, payments in ZEC, and nothing exposed." },
-    { "start": 9.6, "end": 16.0, "text": "When you pay by card, the bank learns what you bought, where, and when." },
-    { "start": 16.4, "end": 23.6, "text": "Pay with a typical cryptocurrency, and it's worse: every amount and every address sits on a public ledger, forever." },
-    { "start": 24.6, "end": 33.4, "text": "ZecKassa fixes that. The menu is priced in tenge, the customer pays by QR from any Zcash wallet, and the payment is fully shielded." },
-    { "start": 35.0, "end": 44.6, "text": "Here's the register. The cashier taps two lattes and a samsa: three thousand eight hundred tenge." },
-    { "start": 45.2, "end": 53.4, "text": "Before issuing the invoice, ZecKassa checks a fresh CoinGecko rate, never older than a minute, and locks the amount for five minutes." },
-    { "start": 54.2, "end": 61.4, "text": "One tap, and the QR is ready: a standard ZIP-321 payment link, with the invoice number inside the encrypted memo." },
-    { "start": 63.0, "end": 73.8, "text": "The customer scans it with their own wallet. Amount, address and memo are filled in automatically. They just press send." },
-    { "start": 74.6, "end": 80.2, "text": "The money travels as a shielded transaction." },
-    { "start": 80.6, "end": 91.0, "text": "Within seconds the register spots it, matches the invoice number, and marks it paid. A moment later, it's confirmed in a block." },
-    { "start": 92.8, "end": 101.6, "text": "Here's what the blockchain sees: a transaction, and nothing else. No amount, no sender, no recipient, no memo." },
-    { "start": 102.0, "end": 109.2, "text": "Only the register, with its own viewing key, can read the order behind it." },
-    { "start": 110.8, "end": 118.2, "text": "ZecKassa is built for Kazakhstan. The cashier can type an invoice as a simple phrase, in Russian," },
-    { "start": 118.6, "end": 125.0, "text": "or in Kazakh. The interface ships in both languages. English is only for this video." },
-    { "start": 125.6, "end": 133.2, "text": "Phrases are parsed locally, and even an optional AI model can never change the amount." },
-    { "start": 134.4, "end": 141.0, "text": "It's a register, not a wallet. It only receives money; ask it to send funds, and it refuses." },
-    { "start": 141.2, "end": 151.0, "text": "Every rule is enforced in code: fresh rates, expiring QR codes, one transaction per invoice, shielded addresses only." },
-    { "start": 152.6, "end": 159.0, "text": "Under the hood: Rust, the zingo light wallet, and lightwalletd, reached through the Nym mixnet." },
-    { "start": 159.2, "end": 167.0, "text": "We tested it on the real Zcash testnet: invoices paid from a separate wallet, detected automatically, and confirmed." },
-    { "start": 168.8, "end": 178.6, "text": "ZecKassa. Prices in tenge, paid in ZEC, nothing exposed. The code is open, and the demo is live. Thanks for watching." }
+    {
+      "start": 0.8,
+      "end": 8.6,
+      "text": "This is ZecKassa: a private point of sale for cafés, built on Zcash. Prices in tenge, payments in ZEC, and nothing exposed."
+    },
+    {
+      "start": 9.6,
+      "end": 16.0,
+      "text": "When you pay by card, the bank learns what you bought, where, and when."
+    },
+    {
+      "start": 16.4,
+      "end": 23.6,
+      "text": "Pay with a typical cryptocurrency, and it's worse: every amount and every address sits on a public ledger, forever."
+    },
+    {
+      "start": 24.6,
+      "end": 33.4,
+      "text": "ZecKassa fixes that. The menu is priced in tenge, the customer pays by QR from any Zcash wallet, and the payment is fully shielded."
+    },
+    {
+      "start": 35.0,
+      "end": 44.6,
+      "text": "Here's the register. The cashier taps two lattes and a samsa: three thousand eight hundred tenge."
+    },
+    {
+      "start": 45.2,
+      "end": 53.4,
+      "text": "Before issuing the invoice, ZecKassa checks a fresh CoinGecko rate, never older than a minute, and locks the amount for five minutes."
+    },
+    {
+      "start": 54.2,
+      "end": 61.4,
+      "text": "One tap, and the QR is ready: a standard ZIP-321 payment link, with the invoice number inside the encrypted memo."
+    },
+    {
+      "start": 63.0,
+      "end": 73.8,
+      "text": "The customer scans it with their own wallet. Amount, address and memo are filled in automatically. They just press send."
+    },
+    {
+      "start": 74.6,
+      "end": 80.2,
+      "text": "The money travels as a shielded transaction."
+    },
+    {
+      "start": 80.6,
+      "end": 91.0,
+      "text": "Within seconds the register spots it, matches the invoice number, and marks it paid. A moment later, it's confirmed in a block."
+    },
+    {
+      "start": 92.8,
+      "end": 101.6,
+      "text": "Here's what the blockchain sees: a transaction, and nothing else. No amount, no sender, no recipient, no memo."
+    },
+    {
+      "start": 102.0,
+      "end": 109.2,
+      "text": "Only the register, with its own viewing key, can read the order behind it."
+    },
+    {
+      "start": 110.8,
+      "end": 118.2,
+      "text": "ZecKassa is built for Kazakhstan. The cashier can type an invoice as a simple phrase, in Russian,"
+    },
+    {
+      "start": 118.6,
+      "end": 125.0,
+      "text": "or in Kazakh. The interface ships in both languages. English is only for this video."
+    },
+    {
+      "start": 125.6,
+      "end": 133.2,
+      "text": "Phrases are parsed locally, and even an optional AI model can never change the amount."
+    },
+    {
+      "start": 134.4,
+      "end": 141.0,
+      "text": "It's a register, not a wallet. It only receives money; ask it to send funds, and it refuses."
+    },
+    {
+      "start": 141.2,
+      "end": 151.0,
+      "text": "Every rule is enforced in code: fresh rates, expiring QR codes, one transaction per invoice, shielded addresses only."
+    },
+    {
+      "start": 152.6,
+      "end": 159.0,
+      "text": "Under the hood: Rust, the zingo light wallet, and lightwalletd, reached through the Nym mixnet."
+    },
+    {
+      "start": 159.2,
+      "end": 167.0,
+      "text": "We tested it on the real Zcash testnet with TAZ test coins: invoices paid from a separate wallet, detected automatically, and confirmed."
+    },
+    {
+      "start": 168.8,
+      "end": 178.6,
+      "text": "ZecKassa. Prices in tenge, paid in ZEC, nothing exposed. The code is open, and the demo is live. Thanks for watching."
+    }
   ]
 }

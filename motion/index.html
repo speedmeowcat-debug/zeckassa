@@ -293,7 +293,7 @@
   <section class="scene night" id="s6">
     <div class="abs will h2" id="s6t" style="left:160px;top:120px">What the chain sees — and what the register sees</div>
     <div class="abs ex will" id="s6ex">
-      <div class="mono" style="font-size:20px;color:var(--night-ink-2);margin-bottom:10px">testnet · transaction e76c61f8…896cf5</div>
+      <div class="mono" style="font-size:20px;color:var(--night-ink-2);margin-bottom:10px">testnet (TAZ) · transaction e76c61f8…896cf5</div>
       <div class="r"><span class="k">Amount</span><span class="v hid" id="s6v1"></span></div>
       <div class="r"><span class="k">Sender</span><span class="v hid" id="s6v2"></span></div>
       <div class="r"><span class="k">Recipient</span><span class="v hid" id="s6v3"></span></div>
@@ -341,7 +341,7 @@
     <div class="abs" id="s9txs" style="left:160px;top:580px"></div>
     <div class="abs will" id="s9chips" style="left:160px;top:880px;display:flex;gap:18px">
       <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>36 tests</span>
-      <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>ZIP-321</span>
+      <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>Testnet · TAZ, no real value</span>
       <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>Open source, MIT</span>
     </div>
   </section>
@@ -475,9 +475,9 @@ $("#s4menu").innerHTML = MENU.map(([n, p]) => `<div class="dish"><div class="n">
 const dishes = $$("#s4menu .dish");
 
 const LEDGER = [
-  ["t1Rk8…4fQ", "→", "t1Dq…9Lz", "0.0122 ZEC", "“latte ×2, samsa”"],
-  ["t1Dq…9Lz", "→", "t1Mx…2Wa", "1.4000 ZEC", "salary"],
-  ["t1Rk8…4fQ", "→", "t1Ap…7Kc", "0.0310 ZEC", "pharmacy"],
+  ["0x7a3…f91", "→", "0x91c…2e4", "7.60 USDT", "café"],
+  ["0x91c…2e4", "→", "0x4d8…a07", "1 250 USDT", "salary"],
+  ["0x7a3…f91", "→", "0x2bf…c3d", "18.40 USDT", "pharmacy"],
 ];
 const CHECKS = [
   "Exchange rate never older than 60 seconds",
@@ -582,11 +582,12 @@ function s4(t) {
   $("#s4ok").style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 54) / 0.15))})`;
   const c1 = $("#s4c1"), c2 = $("#s4c2"), c3 = $("#s4c3");
   c1.textContent = "Live CoinGecko rate, under a minute old"; c2.textContent = "The amount is locked for 5 minutes"; c3.textContent = "ZIP-321 link, invoice number in the memo";
-  for (const c of [c1, c2, c3]) c.style.transform = "translateX(-100%)";
+  // правый край подсказки стоит у левого края карточки (1095 px), стрелка смотрит на строку
+  for (const c of [c1, c2, c3]) { c.style.left = "auto"; c.style.right = "844px"; }
   // подсказки стоят слева от карточки и указывают стрелкой на нужную строку
-  vis(c1, t, 47.2, 53.4, { x: -30, y: 0 }); c1.style.left = "1076px"; c1.style.top = "420px";
-  vis(c2, t, 49.4, 53.5, { x: -30, y: 0 }); c2.style.left = "1076px"; c2.style.top = "524px";
-  vis(c3, t, 57.0, 61.2, { x: -30, y: 0 }); c3.style.left = "1076px"; c3.style.top = "300px";
+  vis(c1, t, 47.2, 53.4, { x: -30, y: 0 }); c1.style.top = "420px";
+  vis(c2, t, 49.4, 53.5, { x: -30, y: 0 }); c2.style.top = "524px";
+  vis(c3, t, 57.0, 61.2, { x: -30, y: 0 }); c3.style.top = "300px";
   cursorPath = [[36.4, 1000, 1080], [37.7, 374, 353], [38.6, 374, 353], [39.1, 374, 353], [39.9, 653, 501], [40.4, 653, 501], [44.4, 653, 952], [45, 653, 952], [53.3, 1386, 932], [54, 1386, 932], [55.5, 1600, 1100]];
   clicks = [38.0, 39.1, 40.4, 45.0, 54.0];
 }
