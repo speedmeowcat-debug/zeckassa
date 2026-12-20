@@ -4,3 +4,9 @@ zeckassa-data/
 *.log
 dist/
 /zeckassa-demo/
+motion/encode
+motion/*.mp4
+motion/mux
+motion/.tts/
+motion/.gemini-key
+motion/voiceover.wav

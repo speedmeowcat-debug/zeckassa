@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ZecKassa — video</title>
+<!--
+  Моушен-ролик ZecKassa: 3 минуты, 1920×1080, 60 кадров в секунду.
+  Всё рисуется из одной функции render(t): кадр зависит только от времени, поэтому
+  render.mjs снимает ровно 10 800 одинаковых при каждом запуске кадров.
+  Просмотр: открыть этот файл в браузере. Пробел — пауза, ← → — ±5 с, ?t=95 — начать с 95-й секунды.
+-->
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --ink: #1c1b18; --ink-2: #5f5d57; --ink-3: #8b887f;
+    --line: rgba(28,27,24,.09); --line-2: rgba(28,27,24,.16);
+    --accent: #f4b728; --accent-ink: #8a5d00; --green: #1f8a57; --green-bg: #e6f4ec; --red: #c4432f; --red-bg: #fbe9e5;
+    --night: #121211; --night-2: #1c1c1a; --night-line: rgba(255,255,255,.09); --night-ink: #f1efe9; --night-ink-2: #a19e95;
+    --sans: -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #stage {
+    position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0;
+    font-family: var(--sans); color: var(--ink); background: var(--bg);
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .scene { position: absolute; inset: 0; display: none; }
+  .night { background: var(--night); color: var(--night-ink); }
+  .abs { position: absolute; }
+  .will { will-change: transform, opacity; }
+
+  /* субтитры */
+  #subs { left: 0; right: 0; bottom: 30px; text-align: center; z-index: 60; pointer-events: none; }
+  #subs span { display: inline-block; max-width: 1500px; padding: 12px 28px; border-radius: 16px; background: rgba(18,18,17,.86); color: #fff; font-size: 36px; line-height: 1.3; font-weight: 500; }
+
+  /* общие элементы */
+  .mark { width: 120px; height: 120px; border-radius: 30px; background: var(--accent); display: grid; place-items: center; }
+  .mark svg { width: 64px; height: 64px; fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+  .step { left: 120px; top: 84px; display: flex; align-items: center; gap: 16px; font-size: 26px; color: var(--ink-2); font-weight: 500; }
+  .step b { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 22px; font-weight: 600; }
+  .night .step { color: var(--night-ink-2); }
+  .night .step b { background: var(--accent); color: var(--ink); }
+  .h1 { font-size: 96px; font-weight: 600; letter-spacing: -.02em; line-height: 1.05; }
+  .h2 { font-size: 64px; font-weight: 600; letter-spacing: -.015em; line-height: 1.1; }
+  .lead { font-size: 34px; color: var(--ink-2); line-height: 1.35; }
+  .night .lead { color: var(--night-ink-2); }
+  .chip { display: inline-flex; align-items: center; gap: 12px; height: 64px; padding: 0 28px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 28px; font-weight: 500; }
+  .chip i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 28px; box-shadow: 0 30px 80px -40px rgba(28,27,24,.35); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 64px; padding: 0 32px; border-radius: 18px; font-size: 24px; font-weight: 600; }
+  .btn-dark { background: var(--ink); color: #fff; }
+  .btn-accent { background: var(--accent); color: var(--ink); }
+  .btn-ghost { background: #fff; border: 1px solid var(--line-2); color: var(--ink); font-weight: 500; }
+  .badge { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 999px; font-size: 20px; font-weight: 600; }
+  .badge.wait { background: #fdf1d3; color: var(--accent-ink); }
+  .badge.paid { background: var(--green-bg); color: var(--green); }
+  .muted { color: var(--ink-3); }
+  .mono { font-family: var(--mono); }
+
+  /* окно кассы */
+  .app { left: 210px; top: 170px; width: 1500px; height: 840px; overflow: hidden; }
+  .app-top { height: 84px; display: flex; align-items: center; gap: 28px; padding: 0 32px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; }
+  .brand .mk { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; }
+  .brand .mk svg { width: 20px; height: 20px; fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+  .nav { display: flex; gap: 6px; font-size: 20px; color: var(--ink-2); }
+  .nav span { padding: 8px 18px; border-radius: 999px; }
+  .nav .on { background: var(--bg); color: var(--ink); font-weight: 500; }
+  .app-top .rate { margin-left: auto; font-size: 20px; color: var(--ink-2); }
+  .app-top .wal { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); font-size: 20px; }
+  .app-top .wal i { width: 10px; height: 10px; border-radius: 50%; background: var(--green); }
+  .app-body { position: absolute; left: 0; right: 0; top: 84px; bottom: 0; display: grid; grid-template-columns: 820px 1fr; gap: 32px; padding: 32px; background: var(--bg); }
+  .menu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-content: start; }
+  .dish { position: relative; height: 132px; padding: 20px 22px; border-radius: 20px; background: #fff; border: 1.5px solid var(--line); }
+  .dish .n { font-size: 22px; font-weight: 500; }
+  .dish .p { margin-top: 8px; font-size: 26px; font-weight: 600; }
+  .dish .z { margin-top: 4px; font-size: 17px; color: var(--ink-3); }
+  .dish .q { position: absolute; right: 16px; top: 16px; min-width: 34px; height: 34px; border-radius: 17px; background: var(--accent); display: grid; place-items: center; font-size: 18px; font-weight: 700; }
+  .order { margin-top: 18px; padding: 22px 24px; border-radius: 20px; background: #fff; border: 1px solid var(--line); }
+  .order .ln { display: flex; justify-content: space-between; font-size: 22px; height: 40px; align-items: center; }
+  .order .tot { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .order .tot b { font-size: 34px; }
+  .ticket { position: relative; border-radius: 24px; background: #fff; border: 1px solid var(--line); overflow: hidden; }
+  .pane { position: absolute; inset: 0; padding: 32px; }
+  .row { display: flex; justify-content: space-between; align-items: center; height: 52px; border-bottom: 1px solid var(--line); font-size: 21px; }
+  .row span:first-child { color: var(--ink-2); }
+  .big { font-size: 72px; font-weight: 600; letter-spacing: -.02em; }
+  .qrbox { width: 330px; height: 330px; margin: 18px auto 0; padding: 18px; border-radius: 22px; border: 1px solid var(--line); background: #fff; }
+  .qrbox svg { width: 100%; height: 100%; display: block; }
+
+  .cursor { width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: var(--accent); border: 3px solid var(--ink); box-shadow: 0 6px 18px rgba(0,0,0,.25); z-index: 50; }
+  .ripple { width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 50%; border: 3px solid var(--ink); z-index: 49; }
+  .callout { padding: 18px 26px; border-radius: 18px; background: var(--ink); color: #fff; font-size: 24px; font-weight: 500; white-space: nowrap; z-index: 40; }
+  .callout::after { content: ""; position: absolute; left: -10px; top: 50%; margin-top: -10px; border: 10px solid transparent; border-left: 0; border-right-color: var(--ink); }
+  .callout.r::after { left: auto; right: -10px; border: 10px solid transparent; border-right: 0; border-left-color: var(--ink); }
+  .callout.up::after { left: 40px; top: auto; bottom: -10px; margin: 0; border: 10px solid transparent; border-bottom: 0; border-top-color: var(--ink); }
+
+  /* телефон */
+  .phone { width: 420px; height: 860px; border-radius: 64px; background: #0d0d0c; padding: 16px; box-shadow: 0 40px 90px -30px rgba(0,0,0,.45); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 50px; overflow: hidden; background: #fff; }
+  .notch { position: absolute; left: 50%; top: 14px; width: 120px; height: 34px; margin-left: -60px; border-radius: 17px; background: #0d0d0c; z-index: 5; }
+
+  /* обозреватель */
+  .ex { left: 160px; top: 260px; width: 860px; padding: 40px 44px; border-radius: 28px; background: var(--night-2); border: 1px solid var(--night-line); }
+  .ex .r { display: flex; justify-content: space-between; align-items: center; height: 76px; border-bottom: 1px solid var(--night-line); font-size: 26px; }
+  .ex .r:last-child { border-bottom: 0; }
+  .ex .k { color: var(--night-ink-2); }
+  .ex .v { font-family: var(--mono); font-size: 24px; }
+  .hid { color: #6f6c64; letter-spacing: .04em; }
+  .see { left: 1080px; top: 260px; width: 680px; padding: 40px 44px; border-radius: 28px; background: #fff; color: var(--ink); }
+  .see .r { display: flex; justify-content: space-between; align-items: center; height: 76px; border-bottom: 1px solid var(--line); font-size: 26px; }
+  .see .r:last-child { border-bottom: 0; }
+  .see .k { color: var(--ink-2); }
+
+  /* строка ввода */
+  .composer { left: 260px; top: 300px; width: 1400px; height: 120px; display: flex; align-items: center; gap: 20px; padding: 0 20px 0 40px; border-radius: 32px; background: #fff; border: 1.5px solid var(--line-2); }
+  .composer .txt { flex: 1; font-size: 42px; white-space: pre; }
+  .composer .ph { color: var(--ink-3); }
+  .caret { display: inline-block; width: 3px; height: 48px; margin-left: 4px; vertical-align: -8px; background: var(--ink); }
+  .toks { left: 260px; top: 460px; display: flex; gap: 16px; }
+  .tok { display: inline-flex; align-items: center; gap: 12px; height: 72px; padding: 0 28px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 30px; color: var(--ink-2); }
+  .tok b { color: var(--ink); font-weight: 600; }
+  .toggle { right: 260px; top: 170px; display: flex; padding: 6px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 26px; font-weight: 600; }
+  .toggle span { position: relative; z-index: 1; width: 110px; height: 56px; display: grid; place-items: center; color: var(--ink-2); }
+  .toggle .knob { position: absolute; left: 6px; top: 6px; width: 110px; height: 56px; border-radius: 999px; background: var(--ink); z-index: 0; }
+  .err { left: 260px; top: 460px; width: 1400px; padding: 30px 40px; border-radius: 24px; background: var(--red-bg); color: var(--red); font-size: 32px; font-weight: 500; line-height: 1.35; }
+  .checks { left: 260px; top: 640px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px 60px; width: 1400px; }
+  .check { display: flex; align-items: center; gap: 18px; font-size: 28px; }
+  .check i { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--green-bg); display: grid; place-items: center; }
+  .check i svg { width: 24px; height: 24px; fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* схема */
+  .node { width: 300px; height: 150px; padding: 26px; border-radius: 24px; background: var(--night-2); border: 1px solid var(--night-line); }
+  .node b { display: block; font-size: 28px; font-weight: 600; }
+  .node span { display: block; margin-top: 10px; font-size: 20px; color: var(--night-ink-2); line-height: 1.35; }
+  .node.hl { background: var(--accent); color: var(--ink); border-color: transparent; }
+  .node.hl span { color: rgba(28,27,24,.7); }
+  .tx { display: flex; align-items: center; gap: 24px; height: 72px; font-size: 26px; }
+  .tx .mono { font-size: 24px; color: var(--night-ink); width: 620px; }
+  .tx .what { width: 420px; color: var(--night-ink-2); }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- 1. Заставка -->
+  <section class="scene" id="s1">
+    <div class="abs will" id="s1mark" style="left:900px;top:300px"><div class="mark"><svg viewBox="0 0 32 32"><path id="s1z" d="M10 10h12L10 22h12"/></svg></div></div>
+    <div class="abs will h1" id="s1name" style="left:0;width:1920px;top:460px;text-align:center;font-size:128px">ZecKassa</div>
+    <div class="abs will lead" id="s1sub" style="left:0;width:1920px;top:620px;text-align:center;font-size:40px">A private point of sale for cafés on Zcash</div>
+    <div class="abs" id="s1chips" style="left:0;width:1920px;top:740px;display:flex;justify-content:center;gap:20px">
+      <span class="chip will"><i></i>Prices in tenge</span>
+      <span class="chip will"><i></i>Paid in ZEC</span>
+      <span class="chip will"><i></i>Shielded payments</span>
+    </div>
+  </section>
+
+  <!-- 2. Проблема -->
+  <section class="scene night" id="s2">
+    <div class="abs will h2" id="s2a" style="left:160px;top:200px">Pay by card —</div>
+    <div class="abs will lead" id="s2b" style="left:160px;top:300px;font-size:44px;width:760px">the bank knows what, where<br>and when you bought</div>
+    <div class="abs will" id="s2rc" style="left:1060px;top:170px;width:620px;padding:44px;border-radius:28px;background:#fffdf7;color:var(--ink)">
+      <div style="font-size:22px;color:var(--ink-3)" class="mono">RECEIPT № 004417</div>
+      <div style="margin-top:22px;font-size:34px;font-weight:600"><span class="hlx">Dostyk Coffee</span></div>
+      <div style="margin-top:10px;font-size:26px;color:var(--ink-2)"><span class="hlx">Dec 20, 08:41</span></div>
+      <div style="margin-top:30px;display:flex;justify-content:space-between;font-size:28px"><span class="hlx">Latte ×2</span><span>3 000 ₸</span></div>
+      <div style="margin-top:12px;display:flex;justify-content:space-between;font-size:28px"><span class="hlx">Samsa</span><span>800 ₸</span></div>
+      <div style="margin-top:26px;padding-top:22px;border-top:1.5px dashed var(--line-2);display:flex;justify-content:space-between;font-size:30px;font-weight:600"><span>Total</span><span class="hlx">3 800 ₸</span></div>
+      <div style="margin-top:18px;font-size:24px;color:var(--ink-2)" class="mono"><span class="hlx">VISA •• 4417 · Aidar K.</span></div>
+    </div>
+    <div class="abs will h2" id="s2c" style="left:160px;top:600px">Pay with a typical coin —</div>
+    <div class="abs will lead" id="s2d" style="left:160px;top:700px;font-size:44px;width:760px">everything is on a public ledger.<br>Forever, for everyone</div>
+    <div class="abs will" id="s2led" style="left:1060px;top:640px;width:620px;padding:30px 36px;border-radius:24px;background:var(--night-2);border:1px solid var(--night-line)">
+      <div class="mono" style="font-size:20px;color:var(--night-ink-2)">public blockchain</div>
+      <div class="mono led" style="margin-top:16px;font-size:22px;line-height:1.9"></div>
+    </div>
+  </section>
+
+  <!-- 3. Решение -->
+  <section class="scene" id="s3">
+    <div class="abs will muted" id="s3l" style="left:160px;top:190px;font-size:30px;font-weight:500">The fix</div>
+    <div class="abs will h1" id="s3t" style="left:160px;top:240px;width:1600px">ZecKassa takes ZEC<br>and reveals nothing</div>
+    <div class="abs" style="left:160px;top:580px;display:grid;grid-template-columns:repeat(3,500px);gap:30px">
+      <div class="card will s3c" style="padding:40px;height:300px"><div style="font-size:84px;font-weight:600;letter-spacing:-.02em">₸ → ZEC</div><div style="margin-top:26px;font-size:30px;font-weight:600">Prices in tenge</div><div class="lead" style="font-size:24px;margin-top:10px">Converted at the live CoinGecko rate</div></div>
+      <div class="card will s3c" style="padding:40px;height:300px"><div style="font-size:84px;font-weight:600;letter-spacing:-.02em" id="s3qr">QR</div><div style="margin-top:26px;font-size:30px;font-weight:600">Pay by QR</div><div class="lead" style="font-size:24px;margin-top:10px">ZIP-321 standard, any Zcash wallet</div></div>
+      <div class="card will s3c" style="padding:40px;height:300px;background:var(--ink);color:#fff;border:0"><div style="font-size:84px;font-weight:600;letter-spacing:-.02em" class="mono" id="s3hid">█████</div><div style="margin-top:26px;font-size:30px;font-weight:600">Fully shielded</div><div style="font-size:24px;margin-top:10px;color:#b9b6ad;line-height:1.35">Amount, address and memo stay off the public record</div></div>
+    </div>
+  </section>
+
+  <!-- 4. Кассир -->
+  <section class="scene" id="s4">
+    <div class="abs step will" id="s4step"><b>1</b>The cashier builds the order</div>
+    <div class="abs app card will" id="s4app">
+      <div class="app-top">
+        <div class="brand"><span class="mk"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></span>ZecKassa</div>
+        <div class="nav"><span class="on">Register</span><span>Invoices</span><span>Settings</span></div>
+        <div class="rate">1 ZEC ≈ 310 650 ₸</div>
+        <div class="wal"><i></i><b>2.00</b> ZEC</div>
+      </div>
+      <div class="app-body">
+        <div>
+          <div class="menu" id="s4menu"></div>
+          <div class="order will" id="s4order">
+            <div id="s4lines"></div>
+            <div class="tot"><span style="font-size:22px;color:var(--ink-2)">To pay</span><span><b id="s4tot">0 ₸</b> <span class="muted" style="font-size:20px" id="s4totz"></span></span></div>
+            <div class="btn btn-dark" id="s4go" style="width:100%;margin-top:18px">Go to payment</div>
+          </div>
+        </div>
+        <div class="ticket" id="s4ticket">
+          <div class="pane" id="s4empty" style="display:grid;place-items:center;text-align:center;color:var(--ink-3);font-size:22px;line-height:1.4">Pick items from the menu.<br>The QR invoice appears here</div>
+          <div class="pane will" id="s4conf">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:22px;color:var(--ink-2)">Confirm payment</span><span class="badge paid">CoinGecko rate</span></div>
+            <div style="margin-top:22px">
+              <div class="row"><span>Order total</span><b>3 800 ₸</b></div>
+              <div class="row"><span>Live rate</span><b>1 ZEC ≈ 310 650 ₸</b></div>
+              <div class="row"><span>Rate updated</span><b id="s4age">3 s ago</b></div>
+              <div class="row"><span>Invoice valid for</span><b>05:00</b></div>
+            </div>
+            <div style="margin-top:28px;font-size:20px;color:var(--ink-2)">To pay</div>
+            <div class="big">3 800 ₸</div>
+            <div style="font-size:30px;font-weight:600">0.01223258 <span class="muted" style="font-size:22px">ZEC</span></div>
+            <div class="btn btn-accent" id="s4ok" style="position:absolute;left:32px;right:32px;bottom:32px">Confirm and get QR code</div>
+          </div>
+          <div class="pane will" id="s4inv" style="text-align:center">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:20px;color:var(--ink-2)">Invoice k3m9qa</span><span class="badge wait">Awaiting payment</span></div>
+            <div style="margin-top:10px;font-size:22px;text-align:left;color:var(--ink-2)">Latte ×2, Samsa</div>
+            <div style="text-align:left;font-size:60px;font-weight:600;letter-spacing:-.02em">3 800 ₸</div>
+            <div style="text-align:left;font-size:24px;font-weight:600">0.01223258 <span class="muted" style="font-size:18px">ZEC</span></div>
+            <div class="qrbox" style="width:290px;height:290px;margin-top:10px"><svg class="qr" id="s4qr"></svg></div>
+            <div style="margin-top:14px;font-size:20px;color:var(--ink-2)" id="s4timer">Amount valid for 05:00</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="abs callout r will" id="s4c1" style="left:1730px;top:420px"></div>
+    <div class="abs callout r will" id="s4c2" style="left:1730px;top:520px"></div>
+    <div class="abs callout r will" id="s4c3" style="left:1730px;top:640px"></div>
+  </section>
+
+  <!-- 5. Покупатель -->
+  <section class="scene" id="s5">
+    <div class="abs step will" id="s5step"><b>2</b>The customer pays</div>
+    <div class="abs card will" id="s5cust" style="left:200px;top:190px;width:760px;height:800px;padding:50px;text-align:center">
+      <div class="cfront">
+        <div class="muted" style="font-size:24px">Customer screen</div>
+        <div style="margin-top:20px;font-size:28px;color:var(--ink-2)">Latte ×2, Samsa</div>
+        <div style="font-size:96px;font-weight:600;letter-spacing:-.02em">3 800 ₸</div>
+        <div style="font-size:28px;color:var(--ink-2)">0.01223258 ZEC</div>
+        <div class="qrbox" style="width:360px;height:360px;margin-top:30px"><svg class="qr" id="s5qr"></svg></div>
+        <div style="margin-top:24px;font-size:22px;color:var(--ink-3)">Scan with any Zcash wallet</div>
+      </div>
+      <div class="cdone abs" style="inset:0;display:grid;place-items:center;align-content:center;gap:24px">
+        <div id="s5ok" style="width:160px;height:160px;border-radius:50%;background:var(--green-bg);display:grid;place-items:center;margin:0 auto"><svg viewBox="0 0 24 24" style="width:84px;height:84px;fill:none;stroke:var(--green);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round"><path id="s5tick" d="M6 12.5l4 4 8-9"/></svg></div>
+        <div style="font-size:56px;font-weight:600">Thank you, paid</div>
+        <div style="font-size:28px;color:var(--ink-2)">Latte ×2, Samsa · 3 800 ₸</div>
+      </div>
+    </div>
+    <div class="abs phone will" id="s5phone" style="left:1300px;top:150px">
+      <div class="screen">
+        <div class="notch"></div>
+        <div class="abs" id="s5cam" style="inset:0;background:#2a2926">
+          <div class="abs" style="left:60px;top:220px;width:268px;height:268px;padding:14px;background:#fff;border-radius:18px"><svg class="qr" id="s5qr2" style="width:100%;height:100%"></svg></div>
+          <div class="abs" style="left:44px;top:204px;width:300px;height:300px;border:4px solid var(--accent);border-radius:26px"></div>
+          <div class="abs" id="s5scan" style="left:56px;width:276px;height:4px;background:var(--accent)"></div>
+          <div class="abs" style="left:0;right:0;top:560px;text-align:center;color:#fff;font-size:24px">Point at the QR code</div>
+        </div>
+        <div class="abs will" id="s5wal" style="inset:0;background:#fff;padding:90px 34px 34px">
+          <div style="font-size:22px;color:var(--ink-3)">Zcash wallet</div>
+          <div style="margin-top:8px;font-size:34px;font-weight:600">Send</div>
+          <div style="margin-top:40px;font-size:50px;font-weight:600;letter-spacing:-.02em">0.01223258</div>
+          <div style="font-size:24px;color:var(--ink-2)">ZEC · fee 0.00001</div>
+          <div style="margin-top:36px;border-top:1px solid var(--line)"></div>
+          <div class="row" style="font-size:20px"><span>To</span><b class="mono" style="font-size:17px">utest1ha80…a78</b></div>
+          <div class="row" style="font-size:20px"><span>Memo</span><b class="mono" style="font-size:18px">INV:k3m9qa</b></div>
+          <div class="row" style="font-size:20px"><span>Type</span><b style="color:var(--green)">shielded</b></div>
+          <div class="btn btn-dark abs" id="s5send" style="left:34px;right:34px;bottom:44px">Send</div>
+        </div>
+      </div>
+    </div>
+    <svg class="abs" id="s5path" style="left:0;top:0;width:1920px;height:1080px;pointer-events:none" viewBox="0 0 1920 1080"><path id="s5curve" d="M1300 600 C 1180 300, 1060 300, 960 520" fill="none" stroke="rgba(28,27,24,.22)" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round"/></svg>
+    <div class="abs will" id="s5pkt" style="width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:26px;background:var(--ink);display:grid;place-items:center">
+      <svg viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+    </div>
+    <div class="abs callout up will" id="s5lbl" style="left:830px;top:250px">Shielded transfer on Zcash</div>
+    <div class="abs card will" id="s5toast" style="left:1080px;top:540px;padding:24px 32px;display:flex;align-items:center;gap:18px;font-size:26px">
+      <span style="width:44px;height:44px;border-radius:50%;background:var(--green-bg);display:grid;place-items:center"><svg viewBox="0 0 24 24" style="width:26px;height:26px;fill:none;stroke:var(--green);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round"><path d="M6 12.5l4 4 8-9"/></svg></span>
+      <span>Register: invoice <b>k3m9qa</b> paid · <span id="s5blk">waiting for block</span></span>
+    </div>
+  </section>
+
+  <!-- 6. Что видит блокчейн -->
+  <section class="scene night" id="s6">
+    <div class="abs will h2" id="s6t" style="left:160px;top:120px">What the chain sees — and what the register sees</div>
+    <div class="abs ex will" id="s6ex">
+      <div class="mono" style="font-size:20px;color:var(--night-ink-2);margin-bottom:10px">testnet · transaction e76c61f8…896cf5</div>
+      <div class="r"><span class="k">Amount</span><span class="v hid" id="s6v1"></span></div>
+      <div class="r"><span class="k">Sender</span><span class="v hid" id="s6v2"></span></div>
+      <div class="r"><span class="k">Recipient</span><span class="v hid" id="s6v3"></span></div>
+      <div class="r"><span class="k">Memo</span><span class="v hid" id="s6v4"></span></div>
+    </div>
+    <div class="abs see will" id="s6see">
+      <div style="font-size:20px;color:var(--ink-3);margin-bottom:10px">register · its own viewing key</div>
+      <div class="r"><span class="k">Amount</span><b>0.01223258 ZEC</b></div>
+      <div class="r"><span class="k">In tenge</span><b>3 800 ₸</b></div>
+      <div class="r"><span class="k">Memo</span><b class="mono" style="font-size:24px">INV:k3m9qa</b></div>
+      <div class="r"><span class="k">Order</span><b>Latte ×2, Samsa</b></div>
+    </div>
+    <div class="abs will lead" id="s6cap" style="left:160px;top:820px;width:1600px;font-size:36px">The network confirms the payment without revealing it. Only the register can read the invoice number in the encrypted memo</div>
+  </section>
+
+  <!-- 7. Фразы и языки -->
+  <section class="scene" id="s7">
+    <div class="abs step will" id="s7step"><b>3</b><span id="s7stept">Built for Kazakhstan: Russian and Kazakh</span></div>
+    <div class="abs toggle will" id="s7tog"><div class="knob" id="s7knob"></div><span id="s7ru">РУ</span><span id="s7kz">ҚАЗ</span></div>
+    <div class="abs composer will" id="s7comp"><div class="txt" id="s7txt"></div><div class="btn btn-dark" id="s7btn" style="height:80px;font-size:28px">Выставить</div></div>
+    <div class="abs toks" id="s7toks"></div>
+    <div class="abs muted" id="s7gl" style="left:270px;top:556px;font-size:24px"></div>
+    <div class="abs will lead" id="s7cap" style="left:260px;top:660px;width:1400px">For the Kazakhstan market the app ships in Russian and Kazakh — English is only for this video. Phrases are parsed locally, and an optional AI model can never change the amount</div>
+  </section>
+
+  <!-- 8. Только принимает -->
+  <section class="scene" id="s8">
+    <div class="abs step will" id="s8step"><b>4</b>The register only receives money</div>
+    <div class="abs will muted" id="s8gl" style="left:300px;top:352px;font-size:24px">“send 3 ZEC to Masha”</div>
+    <div class="abs composer will" id="s8comp" style="top:220px"><div class="txt" id="s8txt"></div><div class="btn btn-dark" style="height:80px;font-size:28px">Выставить</div></div>
+    <div class="abs err will" id="s8err" style="top:410px">Refused: this register only accepts payments, it never sends money out</div>
+    <div class="abs will h2" id="s8h" style="left:260px;top:540px;font-size:44px">Enforced rules, not promises</div>
+    <div class="abs checks" id="s8checks" style="top:640px"></div>
+  </section>
+
+  <!-- 9. Под капотом -->
+  <section class="scene night" id="s9">
+    <div class="abs will h2" id="s9t" style="left:160px;top:110px">Under the hood</div>
+    <svg class="abs" style="left:0;top:0;width:1920px;height:1080px" viewBox="0 0 1920 1080"><path id="s9line" d="M460 345 H 1600" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="3"/></svg>
+    <div class="abs node hl will s9n" style="left:160px;top:270px"><b>ZecKassa</b><span>Rust · axum<br>register + customer screen</span></div>
+    <div class="abs node will s9n" style="left:540px;top:270px"><b>zingo-cli</b><span>zingolib v9<br>light wallet</span></div>
+    <div class="abs node will s9n" style="left:920px;top:270px"><b>Nym</b><span>mixnet<br>hides the shop’s IP</span></div>
+    <div class="abs node will s9n" style="left:1300px;top:270px"><b>lightwalletd</b><span>testnet.zec.rocks<br>blocks and mempool</span></div>
+    <div class="abs will" id="s9p" style="left:160px;top:520px;font-size:30px;font-weight:600">Verified on the real Zcash testnet</div>
+    <div class="abs" id="s9txs" style="left:160px;top:580px"></div>
+    <div class="abs will" id="s9chips" style="left:160px;top:880px;display:flex;gap:18px">
+      <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>36 tests</span>
+      <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>ZIP-321</span>
+      <span class="chip" style="background:var(--night-2);border-color:var(--night-line);color:var(--night-ink)"><i></i>Open source, MIT</span>
+    </div>
+  </section>
+
+  <!-- 10. Финал -->
+  <section class="scene" id="s10">
+    <div class="abs will" id="s10mark" style="left:900px;top:190px"><div class="mark"><svg viewBox="0 0 32 32"><path d="M10 10h12L10 22h12"/></svg></div></div>
+    <div class="abs will h1" id="s10name" style="left:0;width:1920px;top:350px;text-align:center;font-size:120px">ZecKassa</div>
+    <div class="abs will lead" id="s10sub" style="left:0;width:1920px;top:500px;text-align:center;font-size:38px">Prices in tenge, paid in ZEC, nothing exposed</div>
+    <div class="abs will" id="s10links" style="left:0;width:1920px;top:620px;display:flex;justify-content:center;gap:20px">
+      <span class="chip mono" style="font-size:24px"><i></i>github.com/speedmeowcat-debug/zeckassa</span>
+      <span class="chip mono" style="font-size:24px"><i></i>zecagent-kassa-demo.vercel.app</span>
+    </div>
+    <div class="abs will lead" id="s10team" style="left:0;width:1920px;top:780px;text-align:center;font-size:30px">Sabyrzhan Kadylbekov · Sayan Tlegen · Ayan Temirbek</div>
+    <div class="abs will muted" id="s10ev" style="left:0;width:1920px;top:840px;text-align:center;font-size:26px">Zcash Build Weekend · Track I · Payments, Finance &amp; Commerce</div>
+  </section>
+
+</div>
+<div class="abs cursor will" id="cursor" style="display:none"></div>
+<div class="abs ripple" id="ripple" style="display:none"></div>
+<div class="abs" id="subs" style="display:none"><span></span></div>
+<script src="../site/vendor/qrcode.js"></script>
+<script type="module">
+  // просмотр с субтитрами: index.html?subs (через локальный сервер)
+  if (new URLSearchParams(location.search).has("subs")) {
+    const { buildCues } = await import("./cues.mjs");
+    const segs = await fetch("subs.json").then((r) => (r.ok ? r.json() : fetch("voiceover.json").then((r) => r.json()).then((v) => v.segments)));
+    window.setCues(buildCues(segs));
+  }
+</script>
+<script>
+"use strict";
+const FPS = 60, DURATION = 180;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const stage = $("#stage");
+stage.append($("#cursor"), $("#ripple"), $("#subs"));
+
+// ---------------------------------------------------------------- движение
+const E = {
+  o3: (t) => 1 - (1 - t) ** 3,
+  o5: (t) => 1 - (1 - t) ** 5,
+  io: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2),
+  back: (t) => { const c = 1.5, c3 = c + 1; return 1 + c3 * (t - 1) ** 3 + c * (t - 1) ** 2; },
+};
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const P = (t, a, d) => clamp((t - a) / d);
+const lerp = (a, b, k) => a + (b - a) * k;
+// Появление в момент a и уход в момент b. Возвращает видимость 0…1.
+function vis(el, t, a, b = 1e9, o = {}) {
+  const ki = (o.e || E.o3)(P(t, a, o.d ?? 0.7));
+  const ko = E.io(P(t, b, o.od ?? 0.5));
+  const k = ki * (1 - ko);
+  const m = 1 - ki;
+  el.style.opacity = k;
+  el.style.transform = `translate(${(o.x ?? 0) * m + (o.ox ?? 0) * ko}px, ${(o.y ?? 28) * m + (o.oy ?? -16) * ko}px) scale(${lerp(o.s ?? 1, 1, ki) - (o.os ?? 0) * ko})`;
+  el.style.visibility = k <= 0.001 ? "hidden" : "visible";
+  return k;
+}
+const fmt = (n) => Math.round(n).toLocaleString("ru-RU").replace(/\u00a0/g, " ");
+const mmss = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+function type(el, str, t, a, cps = 16, caret = true) {
+  const n = clamp(Math.floor((t - a) * cps), 0, str.length);
+  el.textContent = str.slice(0, n);
+  if (caret) { const c = document.createElement("span"); c.className = "caret"; c.style.opacity = Math.floor(t * 2.2) % 2 && n === str.length ? 0 : 1; el.append(c); }
+  return n === str.length;
+}
+// детерминированный «шум»: одинаковый в каждом рендере
+function noise(i, j) { const x = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return x - Math.floor(x); }
+const HEX = "0123456789abcdef";
+const scramble = (len, t, seed) => Array.from({ length: len }, (_, i) => HEX[Math.floor(noise(i + seed, Math.floor(t * 12)) * 16)]).join("");
+
+// ---------------------------------------------------------------- QR
+const URI = "zcash:utest1ha80dvttmyy87nfdl4jgjqlpmwd3e66tq53tpxz75my06w985p3dl3k0xmsgh0ye9cvr86z3met06kqt0zqqlrkj43hwr7w5mspm2a78?amount=0.01223258&memo=SU5WOmszbTlxYQ&message=Latte%20x2%2C%20Samsa";
+const qr = qrcode(0, "M"); qr.addData(URI); qr.make();
+const QN = qr.getModuleCount();
+function drawQr(svg) {
+  svg.setAttribute("viewBox", `0 0 ${QN} ${QN}`);
+  svg.setAttribute("shape-rendering", "crispEdges");
+  const cells = [];
+  for (let r = 0; r < QN; r++) for (let c = 0; c < QN; c++) if (qr.isDark(r, c)) {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    e.setAttribute("x", c); e.setAttribute("y", r); e.setAttribute("width", 1.02); e.setAttribute("height", 1.02); e.setAttribute("fill", "#1c1b18");
+    svg.append(e); cells.push([e, (r + c) / (2 * QN)]);
+  }
+  return cells;
+}
+const QRS = {};
+for (const id of ["s4qr", "s5qr", "s5qr2"]) QRS[id] = drawQr($("#" + id));
+function qrReveal(id, k) { for (const [e, d] of QRS[id]) e.style.opacity = clamp((k * 1.4 - d) * 6); }
+
+// ---------------------------------------------------------------- курсор
+let cursorPath = [], clicks = [];
+function cursorAt(t) {
+  const cur = $("#cursor"), rip = $("#ripple");
+  if (!cursorPath.length || t < cursorPath[0][0] - 0.4 || t > cursorPath.at(-1)[0] + 0.6) { cur.style.display = rip.style.display = "none"; return; }
+  let i = cursorPath.findIndex((p) => p[0] > t);
+  if (i < 0) i = cursorPath.length;
+  const a = cursorPath[Math.max(0, i - 1)], b = cursorPath[Math.min(cursorPath.length - 1, i)];
+  const k = a === b ? 1 : E.io(P(t, a[0], b[0] - a[0]));
+  const x = lerp(a[1], b[1], k), y = lerp(a[2], b[2], k);
+  cur.style.display = "block";
+  const appear = Math.min(P(t, cursorPath[0][0] - 0.4, 0.4), 1 - P(t, cursorPath.at(-1)[0] + 0.2, 0.4));
+  const press = clicks.reduce((m, c) => Math.max(m, 1 - Math.abs(t - c) / 0.12), 0);
+  cur.style.opacity = appear;
+  cur.style.left = x + "px"; cur.style.top = y + "px";
+  cur.style.transform = `scale(${1 - 0.25 * clamp(press)})`;
+  const c = clicks.find((c) => t >= c && t < c + 0.5);
+  if (c != null) {
+    const r = P(t, c, 0.5);
+    rip.style.display = "block"; rip.style.left = x + "px"; rip.style.top = y + "px";
+    rip.style.opacity = 0.5 * (1 - r); rip.style.transform = `scale(${0.4 + E.o3(r)})`;
+  } else rip.style.display = "none";
+}
+
+// ---------------------------------------------------------------- субтитры
+// Строки приходят из cues.mjs: render.mjs передаёт их через setCues, просмотр (?subs) грузит сам.
+let CUES = [];
+window.setCues = (c) => { CUES = c; };
+function subsAt(t) {
+  const box = $("#subs"), c = CUES.find((c) => t >= c.start && t < c.end);
+  if (!c) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  $("span", box).textContent = c.text;
+  box.style.opacity = Math.min(P(t, c.start, 0.12), 1 - P(t, c.end - 0.12, 0.12));
+}
+
+// ---------------------------------------------------------------- сцены
+const MENU = [["Latte", 1500], ["Cappuccino", 1400], ["Americano", 1100], ["Milk tea", 700], ["Samsa", 800], ["Croissant", 1200], ["Beshbarmak", 3500], ["Baursak", 600]];
+const RATE = 310650;
+$("#s4menu").innerHTML = MENU.map(([n, p]) => `<div class="dish"><div class="n">${n}</div><div class="p">${fmt(p)} ₸</div><div class="z">≈ ${(p / RATE).toFixed(6)} ZEC</div><div class="q" style="display:none"></div></div>`).join("");
+const dishes = $$("#s4menu .dish");
+
+const LEDGER = [
+  ["t1Rk8…4fQ", "→", "t1Dq…9Lz", "0.0122 ZEC", "“latte ×2, samsa”"],
+  ["t1Dq…9Lz", "→", "t1Mx…2Wa", "1.4000 ZEC", "salary"],
+  ["t1Rk8…4fQ", "→", "t1Ap…7Kc", "0.0310 ZEC", "pharmacy"],
+];
+const CHECKS = [
+  "Exchange rate never older than 60 seconds",
+  "A tenge price holds for 5 minutes, then a new QR",
+  "A late payment to an old QR counts exactly once",
+  "One transaction pays one invoice",
+  "A payment that drops from the mempool is reversed",
+  "The shop address must be shielded, testnet only",
+];
+const tick = '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg>';
+$("#s8checks").innerHTML = CHECKS.map((c) => `<div class="check will"><i>${tick}</i>${c}</div>`).join("");
+const TXS = [
+  ["cc64f2cb…fc695c1", "Latte ×2 · 3 000 ₸"],
+  ["e76c61f8…7896cf5", "Samsa ×2 · 1 600 ₸"],
+  ["716f3a05…8531a7273", "late payment to an old QR"],
+];
+$("#s9txs").innerHTML = TXS.map(([h, w]) => `<div class="tx will"><span class="mono"></span><span class="what">${w}</span><span class="badge paid">paid · mined</span></div>`).join("");
+
+const SCENES = [
+  { id: "s1", a: 0, b: 9, r: s1 },
+  { id: "s2", a: 9, b: 24, r: s2 },
+  { id: "s3", a: 24, b: 34, r: s3 },
+  { id: "s4", a: 34, b: 62, r: s4 },
+  { id: "s5", a: 62, b: 92, r: s5 },
+  { id: "s6", a: 92, b: 110, r: s6 },
+  { id: "s7", a: 110, b: 134, r: s7 },
+  { id: "s8", a: 134, b: 152, r: s8 },
+  { id: "s9", a: 152, b: 168, r: s9 },
+  { id: "s10", a: 168, b: 180, r: s10 },
+];
+
+function s1(t) {
+  const m = vis($("#s1mark"), t, 0.3, 8.2, { d: 1.0, y: 0, s: 0.6, e: E.back });
+  const z = $("#s1z"); z.style.strokeDasharray = 40; z.style.strokeDashoffset = 40 * (1 - E.io(P(t, 0.7, 1.1)));
+  $("#s1mark").style.transform += ` translateY(${-60 * E.io(P(t, 1.6, 0.9))}px)`;
+  vis($("#s1name"), t, 1.8, 8.2, { d: 0.9, y: 40 });
+  vis($("#s1sub"), t, 2.6, 8.25, { d: 0.9 });
+  $$("#s1chips .chip").forEach((c, i) => vis(c, t, 3.6 + i * 0.25, 8.3, { d: 0.7, y: 24 }));
+}
+
+function s2(t) {
+  vis($("#s2a"), t, 9.4, 22.6);
+  vis($("#s2b"), t, 10.2, 22.6);
+  vis($("#s2rc"), t, 11.4, 22.7, { y: 60, d: 0.9 });
+  $$("#s2rc .hlx").forEach((h, i) => {
+    const k = E.o3(P(t, 13 + i * 0.45, 0.5));
+    h.style.background = `linear-gradient(transparent 58%, rgba(244,183,40,${0.55 * k}) 58%)`;
+  });
+  vis($("#s2c"), t, 16.2, 22.6);
+  vis($("#s2d"), t, 17.0, 22.6);
+  vis($("#s2led"), t, 18.0, 22.7, { y: 40 });
+  const led = $("#s2led .led");
+  led.innerHTML = LEDGER.map((r, i) => {
+    const k = E.o3(P(t, 18.6 + i * 0.55, 0.5));
+    return `<div style="opacity:${k};transform:translateX(${(1 - k) * 20}px);white-space:nowrap"><span style="color:#f1efe9">${r[0]}</span> → <span style="color:#f1efe9">${r[2]}</span> <span style="color:#f4b728">${r[3]}</span> <span style="color:#a19e95">${r[4]}</span></div>`;
+  }).join("");
+}
+
+function s3(t) {
+  vis($("#s3l"), t, 24.3, 33.3);
+  vis($("#s3t"), t, 24.6, 33.3, { y: 40, d: 0.9 });
+  $$(".s3c").forEach((c, i) => vis(c, t, 26 + i * 0.35, 33.4 + i * 0.05, { y: 50, d: 0.8 }));
+  // сумма «шифруется» прямо на глазах
+  $("#s3hid").textContent = t < 28.4 ? "0.0122" : t < 29.4 ? scramble(6, t, 3) : scramble(6, 0, 5);
+  $("#s3hid").style.color = t < 28.4 ? "#fff" : "#8b887f";
+}
+
+function s4(t) {
+  vis($("#s4step"), t, 34.3, 61.3, { y: 16 });
+  vis($("#s4app"), t, 34.5, 61.4, { y: 60, d: 0.9, s: 0.97 });
+  // нажатия: латте, латте, самса
+  const taps = [[38.0, 0], [39.1, 0], [40.4, 4]];
+  const qty = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (const [ct, i] of taps) if (t >= ct) qty[i]++;
+  dishes.forEach((d, i) => {
+    const last = taps.filter((x) => x[1] === i && t >= x[0]).map((x) => x[0]).pop();
+    const pulse = last ? 1 - P(t, last, 0.35) : 0;
+    d.style.borderColor = qty[i] ? "var(--accent)" : "var(--line)";
+    d.style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(pulse))})`;
+    const q = $(".q", d); q.style.display = qty[i] ? "grid" : "none"; q.textContent = qty[i];
+  });
+  const lines = MENU.map(([n, p], i) => [n, p, qty[i]]).filter((x) => x[2]);
+  $("#s4lines").innerHTML = lines.map(([n, p, q]) => `<div class="ln"><span>${n}${q > 1 ? " ×" + q : ""}</span><b>${fmt(p * q)} ₸</b></div>`).join("");
+  const total = lines.reduce((s, [, p, q]) => s + p * q, 0);
+  const shown = $("#s4tot");
+  const prev = [0, 1500, 3000, 3800];
+  const step = taps.filter((x) => t >= x[0]).length;
+  const from = prev[Math.max(0, step - 1)], last = step ? taps[step - 1][0] : 0;
+  const v = step ? lerp(from === total ? 0 : from, total, E.o3(P(t, last, 0.5))) : 0;
+  shown.textContent = fmt(step === 1 ? lerp(0, 1500, E.o3(P(t, last, 0.5))) : v) + " ₸";
+  $("#s4totz").textContent = total ? "≈ " + (total / RATE).toFixed(4) + " ZEC" : "";
+  const ord = $("#s4order"); ord.style.opacity = E.o3(P(t, 38.05, 0.4)); ord.style.transform = `translateY(${20 * (1 - E.o3(P(t, 38.05, 0.4)))}px)`;
+  // правая карточка: пусто → подтверждение → счёт
+  const conf = $("#s4conf"), inv = $("#s4inv"), empty = $("#s4empty");
+  empty.style.opacity = 1 - P(t, 45.2, 0.3);
+  const kc = vis(conf, t, 45.3, 54.3, { y: 20, d: 0.6, oy: -10, od: 0.35 });
+  vis(inv, t, 54.6, 1e9, { y: 20, d: 0.6 });
+  $("#s4age").textContent = Math.floor(3 + Math.max(0, t - 45.3)) + " s ago";
+  qrReveal("s4qr", E.io(P(t, 55.2, 1.6)));
+  $("#s4timer").textContent = "Amount valid for " + mmss(300 - Math.max(0, t - 55));
+  $("#s4go").style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 45) / 0.15))})`;
+  $("#s4ok").style.transform = `scale(${1 - 0.04 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 54) / 0.15))})`;
+  const c1 = $("#s4c1"), c2 = $("#s4c2"), c3 = $("#s4c3");
+  c1.textContent = "Live CoinGecko rate, under a minute old"; c2.textContent = "The amount is locked for 5 minutes"; c3.textContent = "ZIP-321 link, invoice number in the memo";
+  for (const c of [c1, c2, c3]) c.style.transform = "translateX(-100%)";
+  // подсказки стоят слева от карточки и указывают стрелкой на нужную строку
+  vis(c1, t, 47.2, 53.4, { x: -30, y: 0 }); c1.style.left = "1076px"; c1.style.top = "420px";
+  vis(c2, t, 49.4, 53.5, { x: -30, y: 0 }); c2.style.left = "1076px"; c2.style.top = "524px";
+  vis(c3, t, 57.0, 61.2, { x: -30, y: 0 }); c3.style.left = "1076px"; c3.style.top = "300px";
+  cursorPath = [[36.4, 1000, 1080], [37.7, 374, 353], [38.6, 374, 353], [39.1, 374, 353], [39.9, 653, 501], [40.4, 653, 501], [44.4, 653, 952], [45, 653, 952], [53.3, 1386, 932], [54, 1386, 932], [55.5, 1600, 1100]];
+  clicks = [38.0, 39.1, 40.4, 45.0, 54.0];
+}
+
+function s5(t) {
+  vis($("#s5step"), t, 62.3, 91.3, { y: 16 });
+  vis($("#s5cust"), t, 62.4, 91.4, { y: 50, d: 0.8 });
+  qrReveal("s5qr", 1); qrReveal("s5qr2", 1);
+  vis($("#s5phone"), t, 63.6, 79.4, { x: 200, y: 0, d: 1.0, ox: 260, oy: 0, od: 0.7 });
+  const scanY = 216 + 270 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * clamp((t - 65.4) / 1.4)));
+  $("#s5scan").style.top = scanY + "px";
+  $("#s5scan").style.opacity = t > 65.2 && t < 68.6 ? 1 : 0;
+  const w = $("#s5wal"); const kw = E.o3(P(t, 68.8, 0.5));
+  w.style.opacity = kw; w.style.transform = `translateY(${(1 - kw) * 60}px)`;
+  $("#s5send").style.transform = `scale(${1 - 0.05 * Math.sin(Math.PI * clamp(1 - Math.abs(t - 74) / 0.15))})`;
+  // перевод летит от телефона к кассе
+  const curve = $("#s5curve"), len = curve.getTotalLength();
+  const kp = E.io(P(t, 74.6, 3.6));
+  const pt = curve.getPointAtLength(len * kp);
+  const pkt = $("#s5pkt");
+  const pv = clamp(P(t, 74.4, 0.3)) * (1 - P(t, 78.2, 0.3));
+  pkt.style.left = pt.x + "px"; pkt.style.top = pt.y + "px"; pkt.style.opacity = pv; pkt.style.transform = `scale(${0.7 + 0.3 * pv})`;
+  $("#s5path").style.opacity = clamp(P(t, 74.2, 0.4)) * (1 - P(t, 79, 0.6));
+  vis($("#s5lbl"), t, 75.2, 79.4, { y: 16 });
+  // оплачено
+  const front = $("#s5cust .cfront"), done = $("#s5cust .cdone");
+  const kd = E.o3(P(t, 78.6, 0.6));
+  front.style.opacity = 1 - kd; front.style.transform = `scale(${1 - 0.04 * kd})`;
+  done.style.opacity = kd; done.style.transform = `translateY(${(1 - kd) * 30}px)`;
+  $("#s5ok").style.transform = `scale(${E.back(P(t, 78.7, 0.6))})`;
+  const tk = $("#s5tick"); tk.style.strokeDasharray = 20; tk.style.strokeDashoffset = 20 * (1 - E.io(P(t, 79.1, 0.5)));
+  vis($("#s5toast"), t, 80.2, 91.3, { y: 40 });
+  $("#s5blk").textContent = t < 85.5 ? "waiting for block" : "confirmed in a block";
+  $("#s5blk").style.color = t < 85.5 ? "var(--accent-ink)" : "var(--green)";
+  cursorPath = [];
+}
+
+function s6(t) {
+  vis($("#s6t"), t, 92.3, 109.3);
+  vis($("#s6ex"), t, 93.2, 109.4, { y: 50, d: 0.8 });
+  const rows = [["s6v1", 10], ["s6v2", 18], ["s6v3", 18], ["s6v4", 22]];
+  rows.forEach(([id, n], i) => {
+    const a = 94.4 + i * 0.6;
+    const el = $("#" + id);
+    el.textContent = t < a ? "" : t < a + 1.2 ? scramble(n, t, i * 9) : "hidden · " + scramble(6, 0, i * 7) + "…";
+    el.style.opacity = E.o3(P(t, a, 0.4));
+  });
+  vis($("#s6see"), t, 99.6, 109.4, { x: 60, y: 0, d: 0.9 });
+  vis($("#s6cap"), t, 102.6, 109.3);
+}
+
+function s7(t) {
+  const kz = t >= 119;
+  vis($("#s7step"), t, 110.3, 133.3, { y: 16 });
+  vis($("#s7tog"), t, 110.8, 133.3, { y: 16 });
+  $("#s7knob").style.transform = `translateX(${110 * E.io(P(t, 118.4, 0.5))}px)`;
+  $("#s7ru").style.color = kz ? "var(--ink-2)" : "#fff";
+  $("#s7kz").style.color = kz ? "#fff" : "var(--ink-2)";
+  vis($("#s7comp"), t, 111, 133.4, { y: 30 });
+  const txt = $("#s7txt");
+  const ru = "счёт на 1500 тг за латте", kk = "латте үшін 1500 тг шот";
+  let done;
+  if (t < 119.4) done = type(txt, ru, t, 111.8, 11);
+  else done = type(txt, kk, t, 119.6, 11);
+  if (t > 118.4 && t < 119.4) { txt.innerHTML = '<span class="ph">Мысалы: латте үшін 1500 тг шот</span>'; }
+  $("#s7btn").textContent = kz ? "Шот шығару" : "Выставить";
+  const toks = kz ? [["Invoice", ""], ["Amount", "1 500 ₸ = 0.00483 ZEC"], ["For", "латте"]] : [["Invoice", ""], ["Amount", "1 500 ₸ = 0.00483 ZEC"], ["For", "латте"]];
+  const a0 = kz ? 122.2 : 114.4, out = kz ? 133.2 : 118.2;
+  $("#s7toks").innerHTML = toks.map(([l, v], i) => {
+    const k = E.back(P(t, a0 + i * 0.18, 0.5)) * (1 - E.io(P(t, out, 0.3)));
+    return `<span class="tok" style="opacity:${clamp(k)};transform:translateY(${(1 - clamp(k)) * 16}px) scale(${0.9 + 0.1 * k})">${l}${v ? " <b>" + v + "</b>" : ""}</span>`;
+  }).join("");
+  $("#s7stept").textContent = kz ? "Same invoice, typed in Kazakh" : "Built for Kazakhstan: Russian and Kazakh";
+  vis($("#s7cap"), t, 125.5, 133.3);
+  const gl = $("#s7gl");
+  gl.textContent = kz ? "“latte üshin 1500 tg shot” — an invoice for 1 500 ₸, for a latte" : "“schyot na 1500 tg za latte” — an invoice for 1 500 ₸, for a latte";
+  gl.style.opacity = kz ? E.o3(P(t, 122.6, 0.5)) * (1 - P(t, 133.2, 0.3)) : E.o3(P(t, 114.8, 0.5)) * (1 - P(t, 118.2, 0.3));
+}
+
+function s8(t) {
+  vis($("#s8step"), t, 134.3, 151.3, { y: 16 });
+  vis($("#s8comp"), t, 134.6, 151.4, { y: 30 });
+  type($("#s8txt"), "скинь 3 Маше", t, 135.4, 10);
+  vis($("#s8gl"), t, 136.4, 151.3, { y: 10 });
+  const ke = vis($("#s8err"), t, 137.2, 151.4, { y: 20, d: 0.5 });
+  if (ke > 0) $("#s8err").style.transform += ` translateX(${10 * Math.sin((t - 137.2) * 40) * (1 - P(t, 137.2, 0.6))}px)`;
+  vis($("#s8h"), t, 139.8, 151.3);
+  $$("#s8checks .check").forEach((c, i) => vis(c, t, 140.6 + i * 0.45, 151.4, { y: 20, d: 0.6 }));
+}
+
+function s9(t) {
+  vis($("#s9t"), t, 152.3, 167.3);
+  $$(".s9n").forEach((n, i) => vis(n, t, 153 + i * 0.7, 167.4, { y: 30, d: 0.7 }));
+  const ln = $("#s9line"); ln.style.strokeDasharray = 1140; ln.style.strokeDashoffset = 1140 * (1 - E.io(P(t, 153.4, 2.6)));
+  ln.style.opacity = 1 - P(t, 167.2, 0.4);
+  vis($("#s9p"), t, 157.6, 167.3);
+  $$("#s9txs .tx").forEach((r, i) => {
+    vis(r, t, 158.2 + i * 0.9, 167.4, { y: 20 });
+    type($(".mono", r), TXS[i][0], t, 158.4 + i * 0.9, 30, false);
+  });
+  vis($("#s9chips"), t, 162.4, 167.4, { y: 20 });
+}
+
+function s10(t) {
+  vis($("#s10mark"), t, 168.3, 1e9, { y: 0, s: 0.6, d: 0.9, e: E.back });
+  vis($("#s10name"), t, 168.8, 1e9, { y: 30 });
+  vis($("#s10sub"), t, 169.4, 1e9);
+  vis($("#s10links"), t, 170.4, 1e9, { y: 20 });
+  vis($("#s10team"), t, 171.6, 1e9);
+  vis($("#s10ev"), t, 172.2, 1e9);
+}
+
+// Переход между сценами: короткая шторка цвета следующей сцены, без резкой склейки.
+function render(t) {
+  t = clamp(t, 0, DURATION - 1 / FPS);
+  for (const s of SCENES) {
+    const el = $("#" + s.id);
+    const on = t >= s.a && t < s.b;
+    el.style.display = on ? "block" : "none";
+    if (on) s.r(t);
+  }
+  if (t < 34 || t >= 62) { cursorPath = []; clicks = []; }
+  cursorAt(t);
+  subsAt(t);
+  // финальное затухание
+  stage.style.filter = t > DURATION - 0.8 ? `brightness(${1 - P(t, DURATION - 0.8, 0.8)})` : "";
+}
+window.render = render;
+window.DURATION = DURATION;
+window.FPS = FPS;
+
+// ---------------------------------------------------------------- просмотр
+function fit() {
+  const k = Math.min(innerWidth / 1920, innerHeight / 1080);
+  stage.style.transform = `translate(${(innerWidth - 1920 * k) / 2}px, ${(innerHeight - 1080 * k) / 2}px) scale(${k})`;
+}
+if (!new URLSearchParams(location.search).has("render")) {
+  addEventListener("resize", fit); fit();
+  let t0 = Number(new URLSearchParams(location.search).get("t")) || 0, start = performance.now(), paused = false, pt = t0;
+  addEventListener("keydown", (e) => {
+    if (e.code === "Space") { paused = !paused; if (!paused) { start = performance.now(); t0 = pt; } }
+    if (e.code === "ArrowRight" || e.code === "ArrowLeft") { t0 = clamp(pt + (e.code === "ArrowRight" ? 5 : -5), 0, DURATION); pt = t0; start = performance.now(); }
+  });
+  (function loop(now) {
+    if (!paused) pt = (t0 + (now - start) / 1000) % DURATION;
+    render(pt);
+    requestAnimationFrame(loop);
+  })(performance.now());
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+1
+00:00:00,800 --> 00:00:04,180
+This is ZecKassa: a private point of sale for cafés,
+
+2
+00:00:04,180 --> 00:00:05,155
+built on Zcash.
+
+3
+00:00:05,155 --> 00:00:07,300
+Prices in tenge, payments in ZEC,
+
+4
+00:00:07,300 --> 00:00:08,600
+and nothing exposed.
+
+5
+00:00:09,600 --> 00:00:14,537
+When you pay by card, the bank learns what you bought,
+
+6
+00:00:14,537 --> 00:00:16,000
+where, and when.
+
+7
+00:00:16,400 --> 00:00:18,566
+Pay with a typical cryptocurrency,
+
+8
+00:00:18,566 --> 00:00:22,135
+and it's worse: every amount and every address sits on a
+
+9
+00:00:22,135 --> 00:00:23,600
+public ledger, forever.
+
+10
+00:00:24,600 --> 00:00:25,964
+ZecKassa fixes that.
+
+11
+00:00:25,964 --> 00:00:30,126
+The menu is priced in tenge, the customer pays by QR from any
+
+12
+00:00:30,126 --> 00:00:33,400
+Zcash wallet, and the payment is fully shielded.
+
+13
+00:00:35,000 --> 00:00:37,021
+Here's the register.
+
+14
+00:00:37,021 --> 00:00:41,063
+The cashier taps two lattes and a samsa:
+
+15
+00:00:41,063 --> 00:00:44,600
+three thousand eight hundred tenge.
+
+16
+00:00:45,200 --> 00:00:49,018
+Before issuing the invoice, ZecKassa checks a fresh CoinGecko
+
+17
+00:00:49,018 --> 00:00:51,021
+rate, never older than a minute,
+
+18
+00:00:51,021 --> 00:00:53,400
+and locks the amount for five minutes.
+
+19
+00:00:54,200 --> 00:00:58,186
+One tap, and the QR is ready: a standard ZIP-321 payment link,
+
+20
+00:00:58,186 --> 00:01:01,400
+with the invoice number inside the encrypted memo.
+
+21
+00:01:03,000 --> 00:01:07,027
+The customer scans it with their own wallet.
+
+22
+00:01:07,027 --> 00:01:11,878
+Amount, address and memo are filled in automatically.
+
+23
+00:01:11,878 --> 00:01:13,800
+They just press send.
+
+24
+00:01:14,600 --> 00:01:20,200
+The money travels as a shielded transaction.
+
+25
+00:01:20,600 --> 00:01:23,678
+Within seconds the register spots it,
+
+26
+00:01:23,678 --> 00:01:27,506
+matches the invoice number, and marks it paid.
+
+27
+00:01:27,506 --> 00:01:31,000
+A moment later, it's confirmed in a block.
+
+28
+00:01:32,800 --> 00:01:35,432
+Here's what the blockchain sees:
+
+29
+00:01:35,432 --> 00:01:38,064
+a transaction, and nothing else.
+
+30
+00:01:38,064 --> 00:01:40,942
+No amount, no sender, no recipient,
+
+31
+00:01:40,942 --> 00:01:41,600
+no memo.
+
+32
+00:01:42,000 --> 00:01:46,340
+Only the register, with its own viewing key,
+
+33
+00:01:46,340 --> 00:01:49,200
+can read the order behind it.
+
+34
+00:01:50,800 --> 00:01:53,371
+ZecKassa is built for Kazakhstan.
+
+35
+00:01:53,371 --> 00:01:57,343
+The cashier can type an invoice as a simple phrase,
+
+36
+00:01:57,343 --> 00:01:58,200
+in Russian,
+
+37
+00:01:58,600 --> 00:01:59,615
+or in Kazakh.
+
+38
+00:01:59,615 --> 00:02:02,580
+The interface ships in both languages.
+
+39
+00:02:02,580 --> 00:02:05,000
+English is only for this video.
+
+40
+00:02:05,600 --> 00:02:11,054
+Phrases are parsed locally, and even an optional AI model can
+
+41
+00:02:11,054 --> 00:02:13,200
+never change the amount.
+
+42
+00:02:14,400 --> 00:02:16,600
+It's a register, not a wallet.
+
+43
+00:02:16,600 --> 00:02:19,900
+It only receives money; ask it to send funds,
+
+44
+00:02:19,900 --> 00:02:21,000
+and it refuses.
+
+45
+00:02:21,200 --> 00:02:23,842
+Every rule is enforced in code:
+
+46
+00:02:23,842 --> 00:02:26,483
+fresh rates, expiring QR codes,
+
+47
+00:02:26,483 --> 00:02:31,000
+one transaction per invoice, shielded addresses only.
+
+48
+00:02:32,600 --> 00:02:35,664
+Under the hood: Rust, the zingo light wallet,
+
+49
+00:02:35,664 --> 00:02:39,000
+and lightwalletd, reached through the Nym mixnet.
+
+50
+00:02:39,200 --> 00:02:41,868
+We tested it on the real Zcash testnet:
+
+51
+00:02:41,868 --> 00:02:44,400
+invoices paid from a separate wallet,
+
+52
+00:02:44,400 --> 00:02:47,000
+detected automatically, and confirmed.
+
+53
+00:02:48,800 --> 00:02:52,153
+ZecKassa. Prices in tenge, paid in ZEC,
+
+54
+00:02:52,153 --> 00:02:53,528
+nothing exposed.
+
+55
+00:02:53,528 --> 00:02:56,881
+The code is open, and the demo is live.
+
+56
+00:02:56,881 --> 00:02:58,600
+Thanks for watching.
