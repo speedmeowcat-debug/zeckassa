@@ -39,7 +39,12 @@ pub struct Agent {
     pub rate_source: Box<dyn Fn() -> Result<u64> + Send + Sync>,
     /// Сдвиг часов для тестов сроков. В работе 0.
     pub skew: AtomicI64,
+    /// Когда рынок последний раз не ответил: не дёргаем его на каждую букву фразы.
+    rate_failed: AtomicI64,
 }
+
+/// Пауза перед новым запросом курса после отказа, секунд.
+const RATE_RETRY: i64 = 10;
 
 /// Курс с рынка, который ещё можно использовать для новой суммы.
 pub const RATE_FRESH: u64 = 60;
@@ -281,6 +286,7 @@ impl Agent {
             quotes: Mutex::new(HashMap::new()),
             rate_source: Box::new(shop::fetch_rate),
             skew: AtomicI64::new(0),
+            rate_failed: AtomicI64::new(0),
         };
         if agent.wallet_kind() == "demo" && agent.store.contacts()?.is_empty() {
             let demo = [("Айдар", 2u8), ("Кофейня Достык", 3), ("Маша", 4)];
@@ -478,25 +484,37 @@ impl Agent {
 
     /// Понять фразу: сначала модель (если есть), при любой её ошибке — правила.
     pub fn understand(&self, text: &str, use_llm: bool) -> Result<(Intent, Option<String>)> {
-        // «Не отправляй…» — ничего не делаем, даже если модель поняла бы фразу иначе.
-        if intent::negated_text(text) {
-            bail!("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
-        }
+        // «Не отправляй…», «отмени…» — ничего не делаем, даже если модель поняла бы фразу иначе.
+        intent::refuse_phrase(text)?;
         let names: Vec<String> = self.store.contacts()?.into_keys().collect();
         // Сумму в тенге всегда пересчитывает касса по курсу, модель тут не нужна.
-        if let Ok(i) = intent::rules(text, &names) {
-            if i.kzt.is_some() {
-                return Ok((self.priced(i)?, None));
-            }
+        let ruled = intent::rules(text, &names);
+        match &ruled {
+            Ok(i) if i.kzt.is_some() => return Ok((self.priced(i.clone(), !use_llm)?, None)),
+            // Действие ясно, но сумма или получатель — нет: переспрашиваем, а не гадаем моделью.
+            Err(_) if intent::classify(text).is_some() => return Ok((ruled?, None)),
+            _ => {}
         }
         let mut llm_note = None;
         if let (true, Some(llm)) = (use_llm, &self.llm) {
-            match llm.extract(text) {
-                Ok(i) => return Ok((i, None)),
-                Err(e) => llm_note = Some(e.to_string()),
+            match (llm.extract(text), &ruled) {
+                // Сумму, действие и получателя подтверждают правила; от модели — описание.
+                (Ok(m), Ok(r)) if m.action == r.action && m.zats == r.zats => {
+                    return Ok((Intent { recipient: r.recipient.clone(), ..m }, None));
+                }
+                (Ok(_), Ok(_)) => llm_note = Some("модель поняла фразу иначе, взяты правила".into()),
+                (Ok(mut m), Err(_)) => {
+                    if m.action == Action::Pay && !m.recipient.as_deref().is_some_and(address::looks_like_address) {
+                        if let Some(c) = intent::match_contact(&names, text)? {
+                            m.recipient = Some(c);
+                        }
+                    }
+                    return Ok((m, None));
+                }
+                (Err(e), _) => llm_note = Some(e.to_string()),
             }
         }
-        Ok((intent::rules(text, &names)?, llm_note))
+        Ok((ruled?, llm_note))
     }
 
     pub fn ask(&self, text: &str) -> Result<Outcome> {
@@ -534,10 +552,22 @@ impl Agent {
         Ok(InvoiceView::at(&self.store.new_invoice(&address, description, q, vec![], now)?, now))
     }
 
-    /// Тенге → ZEC по актуальному курсу (для подсказки при вводе).
-    fn priced(&self, mut i: Intent) -> Result<Intent> {
+    /// Тенге → ZEC по актуальному курсу. Для подсказки при вводе хватает последнего
+    /// рыночного курса: иначе касса спрашивала бы CoinGecko на каждую букву.
+    fn priced(&self, mut i: Intent, hint: bool) -> Result<Intent> {
         if let Some(k) = i.kzt {
-            i.zats = shop::kzt_to_zats(k, self.market_rate()?.kzt_per_zec)?;
+            let stored = self.store.rate()?;
+            let recent = stored.source == "CoinGecko" && self.now().saturating_sub(stored.updated) <= RATE_MAX_AGE;
+            let rate = if hint && recent {
+                stored
+            } else {
+                let now = self.now() as i64;
+                if hint && now - self.rate_failed.load(Ordering::Relaxed) < RATE_RETRY {
+                    bail!("нет актуального курса ZEC. Счёт в тенге сейчас выставить нельзя, можно выставить счёт в ZEC");
+                }
+                self.market_rate().inspect_err(|_| self.rate_failed.store(now, Ordering::Relaxed))?
+            };
+            i.zats = shop::kzt_to_zats(k, rate.kzt_per_zec)?;
             i.amount = fmt_zec(i.zats);
         }
         Ok(i)
@@ -617,11 +647,16 @@ impl Agent {
             return Ok((short(recipient), recipient.to_string()));
         }
         let contacts = self.store.contacts()?;
-        contacts
-            .iter()
-            .find(|(name, _)| intent::name_in_text(name, recipient) || intent::name_in_text(recipient, name))
-            .map(|(n, a)| (n.clone(), a.clone()))
-            .ok_or_else(|| anyhow!("«{recipient}» нет в контактах. Добавь адрес в контакты или напиши адрес прямо во фразе"))
+        if let Some(a) = contacts.get(recipient) {
+            return Ok((recipient.to_string(), a.clone()));
+        }
+        // Названа часть имени («Нурлану»): годится, только если такой контакт один.
+        let hits: Vec<_> = contacts.iter().filter(|(name, _)| intent::name_in_text(recipient, name)).collect();
+        match hits.as_slice() {
+            [(n, a)] => Ok((n.to_string(), a.to_string())),
+            [] => bail!("«{recipient}» нет в контактах. Добавь адрес в контакты или напиши адрес прямо во фразе"),
+            many => bail!("таких контактов несколько: {}. Напиши имя полностью", many.iter().map(|(n, _)| format!("«{n}»")).collect::<Vec<_>>().join(", ")),
+        }
     }
 
     /// Черновик перевода со всеми проверками. Деньги ещё не уходят.
@@ -701,6 +736,9 @@ impl Agent {
                 sent.unknown = true;
                 self.store.push_sent(sent)?;
                 bail!("кошелёк не ответил после отправки: перевод мог уйти. Он записан в «Переводы» как «проверяем». Не отправляй его ещё раз — касса сама найдёт его в кошельке ({e})")
+            }
+            Err(e) if e.to_string().contains("Insufficient balance") => {
+                bail!("деньги пока недоступны: сдача с прошлого перевода ещё не подтвердилась в блоке. Перевод не ушёл, повтори через пару минут")
             }
             Err(e) => Err(e),
         }
@@ -1159,6 +1197,23 @@ pub mod tests {
         let e = a.ask("не отправляй 0.1 Маше").unwrap_err().to_string();
         assert!(e.contains("ничего не делаю"), "{e}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_right_person_gets_the_money() {
+        let (a, _dir) = agent("0.5");
+        let (x, y, z) = (crate::address::demo_address(11), crate::address::demo_address(12), crate::address::demo_address(13));
+        a.add_contact("Маша Иванова", &x).unwrap();
+        a.add_contact("Нурлан Ахметов", &y).unwrap();
+        a.add_contact("Нурлан Сериков", &z).unwrap();
+        let to = |p: &str| match a.ask(p).unwrap() {
+            Outcome::Pay { draft, .. } => (draft.to_label, draft.to),
+            _ => panic!(),
+        };
+        assert_eq!(to("скинь 0.1 Маше Ивановой"), ("Маша Иванова".to_string(), x));
+        assert_eq!(to("скинь 0.1 Маше").0, "Маша");
+        assert_eq!(to("скинь 0.1 Нурлану Серикову"), ("Нурлан Сериков".to_string(), z));
+        assert!(a.ask("скинь 0.1 Нурлану").unwrap_err().to_string().contains("несколько"));
     }
 
     #[test]

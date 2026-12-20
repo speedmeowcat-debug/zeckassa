@@ -9,7 +9,7 @@
   --line-2: rgba(28, 27, 24, .16);
   --text: #1c1b18;
   --text-2: #5f5d57;
-  --text-3: #8d8a83;
+  --text-3: #706d66;
   --accent: #f4b728;
   --accent-2: #f7c64f;
   --accent-ink: #8a5d00;
@@ -320,6 +320,8 @@ button.tr:hover { background: #fcfbf9; }
   .desk { grid-template-columns: minmax(0, 1fr); }
   .ticket { position: static; min-height: 0; }
   .ticket[data-pane="empty"] { display: none; }
+  /* уведомления сверху: снизу они закрывали кнопку «Новый счёт» */
+  .toasts { top: 12px; bottom: auto; }
   .rate { display: none; }
 }
 @media (max-width: 720px) {
@@ -353,6 +355,7 @@ button.tr:hover { background: #fcfbf9; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: .01s !important; }
+  .done-ico .ico { stroke-dashoffset: 0; }
 }
 
 /* текстовая кнопка внутри строки таблицы */

@@ -142,7 +142,7 @@ function classify(text) {
   return null;
 }
 
-const ENDINGS = ["ому", "ему", "ова", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й"];
+const ENDINGS = ["ому", "ему", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й"];
 function stem(word) {
   const w = word.toLowerCase();
   for (const e of ENDINGS) {
@@ -158,10 +158,12 @@ function tooShortToStem(w) {
   w = w.toLowerCase();
   return ENDINGS.some((e) => w.endsWith(e) && Array.from(w.slice(0, w.length - e.length)).length < 3) && stem(w) === w;
 }
+// «Аня» → «Ане», «Аню»; «Али» сюда не попадает
+const shortNameCase = (n, f) => n.length === 3 && f.length === 3 && n.slice(0, 2) === f.slice(0, 2) && "ая".includes(n[2]) && "еую".includes(f[2]);
 function sameWord(a, b) {
   a = a.toLowerCase(); b = b.toLowerCase();
   if (a === b) return true;
-  if (tooShortToStem(a) || tooShortToStem(b)) return false;
+  if (tooShortToStem(a) || tooShortToStem(b)) return shortNameCase(a, b) || shortNameCase(b, a);
   // основы совпадают целиком: «Машхуру» — не «Маша», «Айдарбеку» — не «Айдар»
   const sa = stem(a), sb = stem(b);
   return Array.from(sa).length >= 3 && sa === sb;
@@ -217,12 +219,28 @@ function nameInText(name, text) {
   return parts.length > 0 && parts.every((p) => ws.some((w) => sameWord(p, w)));
 }
 
+// «Маше Ивановой» — это «Маша Иванова», а не «Маша». Несколько получателей — переспросить.
+function matchContact(contacts, text) {
+  const hits = contacts.filter((c) => nameInText(c, text));
+  const best = hits.filter((c) => !hits.some((o) => words(o).length > words(c).length && nameInText(c, o)));
+  if (best.length > 1) bail("во фразе несколько получателей: " + best.map((c) => "«" + c + "»").join(", ") + ". Оставь одного");
+  if (!best.length) return null;
+  const ws = words(text).map(clean), known = (w) => words(best[0]).some((p) => sameWord(p, w));
+  ws.forEach((w, i) => {
+    const next = ws[i + 1];
+    if (next && known(w) && /^\p{Lu}\p{L}*$/u.test(next) && !isCurrency(next.toLowerCase()) && !known(next))
+      bail("«" + w + " " + next + "» нет в контактах, есть только «" + best[0] + "». Добавь контакт или напиши имя как в контактах");
+  });
+  return best[0];
+}
+
 function rules(text, contacts) {
   const ws = joinDigitGroups(text);
   if (!ws.length) bail("напиши, что сделать: например «выстави счёт на 0.05 за латте»");
   const action = classify(text);
   if (!action) bail("не понял, это счёт или перевод. Начни с «выстави счёт…» или «скинь…»");
   if (negated(ws)) bail("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
+  if (startsAny(clean(ws[0]).toLowerCase(), ["отмен", "cancel", "стоп", "stop"])) bail("фразой ничего не отменяю. Счёт отменяется крестиком на его карточке, а отправленный перевод отменить нельзя");
   if (ws.some((w) => /^[^\p{L}\p{N}\-−–]*[-−–][0-9]/u.test(w))) bail("сумма не может быть отрицательной");
   const found = pickAmount(ws, action);
   const amountIdx = found.i;
@@ -246,10 +264,7 @@ function rules(text, contacts) {
     const addr = ws.map(clean).find((w) => looksLikeAddress(w));
     if (addr) recipient = addr;
     else {
-      let best = null;
-      for (const c of contacts) {
-        if (nameInText(c, head.join(" ")) && (best === null || words(c).length >= words(best).length)) best = c;
-      }
+      const best = matchContact(contacts, head.join(" "));
       if (best) recipient = best;
       else {
         const w = head.map(clean).find((w) => {
@@ -538,9 +553,11 @@ function describe(lines) {
 
 function resolve(st, recipient) {
   if (looksLikeAddress(recipient)) return [short(recipient), recipient];
-  for (const name of contactNames(st)) {
-    if (nameInText(name, recipient) || nameInText(recipient, name)) return [name, st.contacts[name]];
-  }
+  if (Object.hasOwn(st.contacts, recipient)) return [recipient, st.contacts[recipient]];
+  // названа часть имени («Нурлану»): годится, только если такой контакт один
+  const hits = contactNames(st).filter((name) => nameInText(recipient, name));
+  if (hits.length === 1) return [hits[0], st.contacts[hits[0]]];
+  if (hits.length > 1) bail("таких контактов несколько: " + hits.map((n) => "«" + n + "»").join(", ") + ". Напиши имя полностью");
   bail("«" + recipient + "» нет в контактах. Добавь адрес в контакты или напиши адрес прямо во фразе");
 }
 

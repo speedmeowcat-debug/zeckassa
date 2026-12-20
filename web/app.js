@@ -32,7 +32,7 @@ function ago(ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 45) return "только что";
   if (s < 3600) return Math.round(s / 60) + " мин назад";
-  if (s < 86400) return "сегодня в " + clock(ts);
+  if (new Date(ts * 1000).toDateString() === new Date().toDateString()) return "сегодня в " + clock(ts);
   return new Date(ts * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) + ", " + clock(ts);
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -813,6 +813,7 @@ $("#productForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#productError");
   try {
+    if (/[.,]\d{1,2}\s*$/.test($("#pKzt").value)) throw new Error("цена целыми тенге, без дробной части");
     await api("/api/menu", { name: $("#pName").value, kzt: digits($("#pKzt").value) });
     toast("check", "Добавлено в меню:", $("#pName").value);
     $("#pName").value = ""; $("#pKzt").value = ""; err.hidden = true;

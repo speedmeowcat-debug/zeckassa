@@ -106,7 +106,7 @@ pub fn classify(text: &str) -> Option<Action> {
 
 /// Грубая основа слова без падежного окончания: Айдару → айдар, кофейне → кофейн, Айдарға → айдар.
 const ENDINGS: &[&str] = &[
-    "ому", "ему", "ова", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й",
+    "ому", "ему", "ый", "ий", "ая", "ым", "им", "ой", "ей", "ом", "ем", "ам", "ям", "ға", "ге", "қа", "ке", "у", "ю", "е", "а", "я", "ы", "и", "ь", "й",
 ];
 
 /// Короткое слово, у которого окончание не отрезать: «Али», «Аня». Его падежи
@@ -136,15 +136,66 @@ fn same_word(a: &str, b: &str) -> bool {
         return true;
     }
     if too_short_to_stem(&a) || too_short_to_stem(&b) {
-        return false;
+        return short_name_case(&a, &b) || short_name_case(&b, &a);
     }
     let (sa, sb) = (stem(&a), stem(&b));
     sa.chars().count() >= 3 && sa == sb
 }
 
-/// Отрицание: «не отправляй», «don't send», «жіберме» — ничего не делаем.
-pub fn negated_text(text: &str) -> bool {
-    negated(&text.split_whitespace().collect::<Vec<_>>())
+/// Короткие имена на -а/-я: «Аня» → «Ане», «Аню», «Оля» → «Оле». «Али» сюда не попадает.
+fn short_name_case(name: &str, form: &str) -> bool {
+    let (n, f): (Vec<char>, Vec<char>) = (name.chars().collect(), form.chars().collect());
+    n.len() == 3 && f.len() == 3 && n[..2] == f[..2] && "ая".contains(n[2]) && "еую".contains(f[2])
+}
+
+/// Фразы, по которым касса ничего не делает, даже если модель поняла бы их иначе:
+/// «не отправляй…» и «отмени…».
+pub fn refuse_phrase(text: &str) -> Result<()> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if negated(&words) {
+        bail!("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
+    }
+    let first = words.first().map(|w| clean(w).to_lowercase()).unwrap_or_default();
+    if starts_any(&first, &["отмен", "cancel", "стоп", "stop"]) {
+        bail!("фразой ничего не отменяю. Счёт отменяется крестиком на его карточке, а отправленный перевод отменить нельзя");
+    }
+    Ok(())
+}
+
+fn refuse_negative(words: &[&str]) -> Result<()> {
+    if words.iter().any(|w| {
+        let mut c = w.trim_start_matches(|c: char| !c.is_alphanumeric() && !"-−–".contains(c)).chars();
+        matches!(c.next(), Some('-' | '−' | '–')) && c.next().is_some_and(|d| d.is_ascii_digit())
+    }) {
+        bail!("сумма не может быть отрицательной");
+    }
+    Ok(())
+}
+
+/// Контакт, названный во фразе. «Маше Ивановой» — это «Маша Иванова», а не «Маша».
+/// Несколько разных получателей — не угадываем, а просим оставить одного.
+pub fn match_contact(contacts: &[String], text: &str) -> Result<Option<String>> {
+    let hits: Vec<&String> = contacts.iter().filter(|c| name_in_text(c, text)).collect();
+    let len = |c: &str| c.split_whitespace().count();
+    let best: Vec<&&String> = hits.iter().filter(|c| !hits.iter().any(|o| len(o) > len(c) && name_in_text(c, o))).collect();
+    if best.len() > 1 {
+        let names: Vec<String> = best.iter().map(|c| format!("«{c}»")).collect();
+        bail!("во фразе несколько получателей: {}. Оставь одного", names.join(", "));
+    }
+    let Some(found) = best.first() else { return Ok(None) };
+    // «Маше Петровой» при контакте «Маша»: фамилия незнакомая — это может быть другой человек.
+    let words: Vec<&str> = text.split_whitespace().map(clean).collect();
+    for pair in words.windows(2) {
+        let known = |w: &str| found.split_whitespace().any(|p| same_word(p, w));
+        let stranger = pair[1].chars().next().is_some_and(char::is_uppercase)
+            && pair[1].chars().all(char::is_alphabetic)
+            && !is_currency(&pair[1].to_lowercase())
+            && !known(pair[1]);
+        if known(pair[0]) && stranger {
+            bail!("«{} {}» нет в контактах, есть только «{found}». Добавь контакт или напиши имя как в контактах", pair[0], pair[1]);
+        }
+    }
+    Ok(Some(found.to_string()))
 }
 
 fn negated(words: &[&str]) -> bool {
@@ -195,15 +246,8 @@ pub fn rules(text: &str, contacts: &[String]) -> Result<Intent> {
     let Some(action) = classify(text) else {
         bail!("не понял, это счёт или перевод. Начни с «выстави счёт…» или «скинь…»");
     };
-    if negated(&words) {
-        bail!("во фразе есть «не»: ничего не делаю. Напиши, что сделать, без отрицания");
-    }
-    if words.iter().any(|w| {
-        let mut c = w.trim_start_matches(|c: char| !c.is_alphanumeric() && !"-−–".contains(c)).chars();
-        matches!(c.next(), Some('-' | '−' | '–')) && c.next().is_some_and(|d| d.is_ascii_digit())
-    }) {
-        bail!("сумма не может быть отрицательной");
-    }
+    refuse_phrase(text)?;
+    refuse_negative(&words)?;
     let (amount, zats, amount_idx) = pick_amount(&words, action)?;
     let kzt = tenge_amount(&words, amount_idx, &amount)?;
     let zats = if kzt.is_some() { 0 } else { zats };
@@ -237,12 +281,8 @@ pub fn rules(text: &str, contacts: &[String]) -> Result<Intent> {
         let head = &words[..note_start.unwrap_or(words.len())];
         if let Some(a) = words.iter().map(|w| clean(w)).find(|w| looks_like_address(w)) {
             Some(a.to_string())
-        } else if let Some(c) = contacts
-            .iter()
-            .filter(|c| name_in_text(c, &head.join(" ")))
-            .max_by_key(|c| c.split_whitespace().count())
-        {
-            Some(c.clone())
+        } else if let Some(c) = match_contact(contacts, &head.join(" "))? {
+            Some(c)
         } else {
             head.iter().map(|w| clean(w)).find(|w| {
                 let lw = w.to_lowercase();
@@ -320,8 +360,16 @@ pub fn ground(intent: &Intent, text: &str) -> Result<()> {
     if intent.kzt.is_some() {
         bail!("суммы в тенге модель не считает: их пересчитывает касса");
     }
-    let amount_ok = text.split_whitespace().any(|w| amount_in(w).is_some_and(|(_, z)| z == intent.zats));
-    if !amount_ok {
+    refuse_phrase(text)?;
+    let joined = join_digit_groups(text);
+    let words: Vec<&str> = joined.iter().map(String::as_str).collect();
+    refuse_negative(&words)?;
+    // Число выбирают правила: модель не может принять количество или тенге за сумму в ZEC.
+    let (picked, zats, idx) = pick_amount(&words, intent.action)?;
+    if tenge_amount(&words, idx, &picked)?.is_some() {
+        bail!("сумма в тенге: начни фразу с «счёт на…» или «скинь…», её пересчитает касса");
+    }
+    if zats != intent.zats {
         bail!("модель назвала сумму {}, но в твоей фразе её нет — отказываюсь", intent.amount);
     }
     if let Some(r) = &intent.recipient {
@@ -409,7 +457,28 @@ mod tests {
         assert_eq!(rules("скинь 0.1 Али", &c2).unwrap().recipient.as_deref(), Some("Али"));
         assert_eq!(rules("скинь 0.1 Алие", &c2).unwrap().recipient.as_deref(), Some("Алия"));
         assert!(!name_in_text("Али", "Алия") && !name_in_text("Алия", "Али"));
-        assert!(negated_text("не отправляй 0.1 Маше"));
+        assert!(refuse_phrase("не отправляй 0.1 Маше").is_err());
+    }
+
+    #[test]
+    fn found_by_third_review() {
+        let c: Vec<String> = ["Айдар", "Аня", "Маша", "Маша Иванова"].iter().map(|s| s.to_string()).collect();
+        let to = |p: &str| rules(p, &c).unwrap().recipient.unwrap();
+        assert_eq!(to("скинь 0.1 Маше Ивановой"), "Маша Иванова");
+        assert_eq!(to("скинь 0.1 Маше"), "Маша");
+        assert_eq!(to("скинь 0.1 Ане за кофе"), "Аня");
+        assert_eq!(to("скинь Маше 0.1 ZEC"), "Маша");
+        assert!(!same_word("Али", "Аля") && !same_word("Али", "Алия"));
+        for p in ["скинь 0.1 Маше и Айдару", "скинь 0.1 Маше Петровой", "отмени перевод 0.1 Маше", "cancel invoice 0.1"] {
+            assert!(rules(p, &c).is_err(), "{p}");
+        }
+        assert!(rules("скинь 0.1 Айдару за отмену заказа", &c).is_ok());
+        // модель не подменяет количество и тенге суммой в ZEC
+        let m = |zats: u64| Intent { action: Action::Invoice, amount: "x".into(), zats, recipient: None, note: String::new(), source: "модель", kzt: None };
+        assert!(ground(&m(2 * 100_000_000), "запиши 2 латте на 0.01").is_err());
+        assert!(ground(&m(1500 * 100_000_000), "запиши 1500 тг за латте").is_err());
+        assert!(ground(&m(5 * 100_000_000), "запиши -5 за чай").is_err());
+        assert!(ground(&m(1_000_000), "запиши 2 латте на 0.01").is_ok());
     }
 
     fn contacts() -> Vec<String> {

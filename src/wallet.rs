@@ -277,7 +277,13 @@ impl Zingo {
             log_stderr(&l);
         }
         writeln!(s.stdin, "{line}").and_then(|_| s.stdin.flush()).context("zingo-cli закрылся")?;
-        let deadline = Instant::now() + if first { FIRST_TIMEOUT } else { CMD_TIMEOUT };
+        self.read_reply(line, if first { FIRST_TIMEOUT } else { CMD_TIMEOUT })
+    }
+
+    /// Ждёт ответ на уже отправленную команду.
+    fn read_reply(&mut self, line: &str, timeout: Duration) -> Result<String> {
+        let s = self.sess.as_mut().ok_or_else(|| anyhow!("zingo-cli закрылся"))?;
+        let deadline = Instant::now() + timeout;
         let mut reply = Reply::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -310,6 +316,31 @@ impl Zingo {
                 }
             }
         }
+    }
+
+    /// После строки «Error» на `confirm` выясняем, был ли это отказ или чужое фоновое
+    /// сообщение. Команды выполняются по очереди: шлём `decline` и смотрим, что придёт
+    /// первым. Ответ с txids — перевод ушёл (Some); «success» от `decline` — отказ (None).
+    fn after_refusal(&mut self) -> Result<Option<String>> {
+        let s = self.sess.as_mut().ok_or_else(|| anyhow!("zingo-cli закрылся"))?;
+        writeln!(s.stdin, "decline").and_then(|_| s.stdin.flush()).context("zingo-cli закрылся")?;
+        for _ in 0..8 {
+            match self.read_reply("decline", CMD_TIMEOUT) {
+                Ok(r) => {
+                    let v = first_json(&r)?;
+                    if v["txids"].is_array() {
+                        let _ = self.read_reply("decline", CMD_TIMEOUT); // ответ самого decline
+                        return Ok(Some(r));
+                    }
+                    if v["result"] == "success" {
+                        return Ok(None);
+                    }
+                }
+                Err(e) if e.downcast_ref::<WalletRefused>().is_some() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        bail!("непонятный ответ кошелька")
     }
 
     /// Просит кошелёк догнать новые блоки (не чаще раза в 20 секунд). Ответа не ждём.
@@ -542,8 +573,10 @@ impl Wallet for Zingo {
         let reply = match self.cmd("confirm") {
             Ok(r) => r,
             Err(e) if e.downcast_ref::<WalletRefused>().is_some() => {
-                let _ = self.cmd("decline");
-                bail!("кошелёк отказал, перевод не ушёл: {e}")
+                match self.after_refusal().map_err(|x| unknown(format!("{e}; {x}")))? {
+                    Some(reply) => reply,
+                    None => bail!("кошелёк отказал, перевод не ушёл: {e}"),
+                }
             }
             Err(e) => return Err(unknown(e.to_string())),
         };
@@ -689,6 +722,41 @@ done
         let mut z = Zingo::from_env(dir);
         z.bin = script.to_string_lossy().into_owned();
         z
+    }
+
+    /// «Error» на confirm: настоящий отказ и чужая фоновая ошибка при ушедшем переводе.
+    #[test]
+    fn background_error_is_not_a_refusal() {
+        let dir = std::env::temp_dir().join(format!("zeckassa-n-{}", crate::store::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+D="$(dirname "$0")"
+while read -r line; do
+  case "$line" in
+    addresses*) echo '[{"encoded_address": "utest1fake"}]' ;;
+    send*) echo '{"fee": 2000}' ;;
+    confirm*)
+      echo "Error: something happened" >&2
+      if [ -f "$D/noise" ]; then sleep 0.3; echo '{"txids": ["t9"]}'; fi ;;
+    decline*) echo '{"result": "success"}' ;;
+    quit*) exit 0 ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&script).status().unwrap();
+        let mut z = Zingo::from_env(&dir);
+        z.bin = script.to_string_lossy().into_owned();
+        let e = z.send("utest1x", 5, "").unwrap_err();
+        assert!(e.downcast_ref::<SendUnknown>().is_none() && e.to_string().contains("не ушёл"), "{e}");
+        std::fs::write(dir.join("noise"), "").unwrap();
+        assert_eq!(z.send("utest1x", 5, "").unwrap().txid, "t9");
+        assert_eq!(z.address().unwrap(), "utest1fake", "ответы не сбились");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
