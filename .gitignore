@@ -11,3 +11,4 @@ motion/.tts/
 motion/.gemini-key
 motion/voiceover.wav
 motion/live/
+.DS_Store

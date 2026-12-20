@@ -18,7 +18,8 @@
 - Run: `cargo test` (36 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve` for real testnet.
 - Interface in Russian and Kazakh for the Kazakhstan market, plus English (toggle РУ → ҚАЗ → EN in the header, shared with the customer screen); invoice phrases work in Kazakh too, e.g. «латте үшін 1500 тг шот».
 - Browser demo (no real money, simulated wallet): https://zecagent-kassa-demo.vercel.app — the real testnet version runs locally.
-- AI assistants (Claude and Codex) helped write the code; see section 7.
+- AI assistants (Claude and Codex) helped write the code; the demo video narration is Google Gemini TTS; see section 7.
+- Demo video: 3 min, English narration and subtitles; 0:34–1:32 is a live recording of the real browser demo (see section 8).
 
 ## 1. Team
 
