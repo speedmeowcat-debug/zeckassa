@@ -744,7 +744,14 @@ $("#orderGo").addEventListener("click", async () => {
 });
 
 // ================================================================ настройки
+const KEYS_NOTE = {
+  view: "Только просмотр: у кассы ключ просмотра (UFVK). Она видит оплаты и заметки к ним, но потратить деньги не может — даже если этот компьютер украдут.",
+  spend: "В кошельке кассы есть ключ трат. Касса переводов не делает, но безопаснее кошелёк только для просмотра (UFVK): как его создать — в README.",
+  demo: "Демо-кошелёк: ключей нет, деньги не переводятся.",
+};
 async function renderSettings() {
+  await loadStatus();
+  $("#keysNote").textContent = KEYS_NOTE[wallet.view_only == null ? "demo" : wallet.view_only ? "view" : "spend"];
   await loadMenu();
   const when = rate.updated ? day(rate.updated, "long") + ", " + clock(rate.updated) : "ещё не обновлялся";
   $("#rateNote").textContent = "1 ZEC ≈ " + fmtKzt(rate.kzt_per_zec) + ". Источник: " + rate.source + ", " + when +
@@ -796,3 +803,15 @@ loadActivity();
 setInterval(loadActivity, 3000);
 setInterval(loadStatus, 15000);
 setInterval(loadMenu, 60000);
+
+// ================================================================ CSV для бухгалтера
+const csvCell = (v) => { const t = v == null ? "" : String(v); return /[",;\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+$("#csvBtn").addEventListener("click", async () => {
+  const list = await api("/api/invoices");
+  const iso = (t) => (t ? new Date(t * 1000).toISOString().replace("T", " ").slice(0, 19) + "Z" : "");
+  const rows = [["invoice", "created_utc", "paid_utc", "description", "kzt", "zec", "kzt_per_zec", "status", "confirmed", "txid"]];
+  for (const i of list) rows.push([i.id, iso(i.created), iso(i.paid_at), i.description, i.kzt ?? "", i.amount, i.rate ?? "", i.status, i.confirmed ? "yes" : "no", i.txid ?? ""]);
+  const blob = new Blob(["\ufeff" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+  const a = h("a"); a.href = URL.createObjectURL(blob); a.download = "zeckassa-sales.csv"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});

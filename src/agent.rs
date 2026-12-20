@@ -216,6 +216,8 @@ pub struct StatusView {
     pub address: String,
     pub address_short: String,
     pub balance: String,
+    /// true — у кассы только ключ просмотра: она видит оплаты, но потратить их не может.
+    pub view_only: Option<bool>,
     pub llm: bool,
 }
 
@@ -430,6 +432,7 @@ impl Agent {
             address_short: short(&address),
             address,
             balance: fmt_zec(w.balance()?),
+            view_only: w.can_spend()?.map(|s| !s),
             llm: self.llm.is_some(),
         })
     }

@@ -17,7 +17,9 @@
 - It only receives money: there is no outgoing-payment feature, so a phrase like "send 0.1 to Aidar" is refused. An optional local LLM can only help read an invoice phrase; the amount must literally appear in the phrase.
 - Verified on real testnet on 18 Dec 2026: two invoices paid from a separate wallet and detected automatically (txids in section 6).
 - Privacy: amounts, addresses and memos travel in shielded transactions; menu, rates and sales history are stored only locally in `zeckassa-data/`. The shop's own address must be a shielded testnet address. No third-party fonts are loaded.
-- Run: `cargo test` (36 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve` for real testnet.
+- **View-only register:** the register can run on a wallet created from the shop's unified full viewing key (UFVK) alone. It sees every payment and its memo but cannot spend: if the cashier's computer is stolen or hacked, the money stays safe. Verified on testnet on 20 Dec 2026 (all paid invoices matched; a signing attempt fails with "No spend capability").
+- Sales export: "Download CSV" in Settings gives every invoice (date, items, KZT, ZEC, rate, status, txid) for an accountant.
+- Run: `cargo test` (37 tests), `cargo run -- serve` (demo wallet, no coins needed), or `ZINGO_CLI=/path/to/zingolib-cli cargo run -- --wallet zingo serve` for real testnet.
 - Interface in Russian and Kazakh for the Kazakhstan market, plus English (toggle РУ → ҚАЗ → EN in the header, shared with the customer screen); invoice phrases work in Kazakh too, e.g. «латте үшін 1500 тг шот».
 - Browser demo (no real money, simulated wallet): https://zecagent-kassa-demo.vercel.app — the real testnet version runs locally.
 - AI assistants (Claude and Codex) helped write the code; the demo video narration is Google Gemini TTS; see section 7.
@@ -69,6 +71,7 @@
 
 **Кто что гарантирует.**
 - *Zcash:* скрытый перевод прячет сумму, адреса и заметку; заметку с номером счёта читает только касса своим ключом просмотра; перевод нельзя отменить после попадания в блок.
+- *Ключ просмотра:* касса может работать на кошельке, созданном только из ключа просмотра (UFVK). Она видит входящие и заметки, но подписать перевод не может: украдут или взломают компьютер кассы — деньги не потратить. Ключ трат хранится у владельца отдельно.
 - *Касса (этот код):* пересчёт ₸ → ZEC по проверенному курсу, срок суммы и версии QR, сверка оплат по метке, защита от двойного учёта (один txid — один счёт, метка несуществующей версии к оплате не засчитывается). Это правила приложения, сеть Zcash их не проверяет: например, оплату просроченного QR сеть примет, а касса покажет её как позднюю.
 - *Третьи стороны:* курс даёт CoinGecko; переводы и блоки касса видит через lightwalletd-сервер `testnet.zec.rocks` (через mixnet Nym). Цена в тенге — только пересчёт: расчёт в тенге не происходит, деньги приходят в ZEC.
 - *Имитация:* демо-кошелёк и кнопка «Оплатить (демо)», включая сайт на Vercel, — подписанная имитация без транзакций.
@@ -104,6 +107,11 @@
 - **Configuration requirements:**
   - без настроек работает демо-кошелёк (2 ZEC на старте, кнопка «Оплатить (демо)» имитирует покупателя). Демо и настоящий кошелёк хранят данные в разных папках (`zeckassa-demo` и `zeckassa-data`); касса не запустится в чужой папке;
   - для testnet: `ZINGO_CLI` — путь к `zingo-cli`, `ZINGO_DATA_DIR` — папка кошелька (по умолчанию `zeckassa-data/zingo`), `ZINGO_SERVER` — сервер (по умолчанию `https://testnet.zec.rocks:443`). Тестовые монеты TAZ: https://faucet.testnet.valargroup.dev/
+  - **рекомендуем кошелёк только для просмотра:** на компьютере кассы не будет ключа трат. Владелец экспортирует ключ просмотра из своего кошелька (`zingolib-cli … export_ufvk`) и создаёт кошелёк кассы из него:
+    ```bash
+    zingolib-cli --chain testnet --data-dir zeckassa-data/zingo --viewkey <UFVK> --birthday <высота блока>
+    ```
+    `cargo run -- --wallet zingo status` покажет «Ключи: только просмотр». Если в кошельке кассы есть ключ трат, касса предупредит об этом в «Настройках» и в `status`;
   - флаги: `--llm-url http://localhost:11434 --llm-model qwen2.5:3b` (локальная модель, необязательно).
 - **Commands to run the project:**
   ```bash
@@ -119,13 +127,13 @@
 ## 6. Testing
 
 - **Steps to test the project:**
-  1. `cargo test` — 36 тестов: разбор фраз (RU/EN/KZ, тенге, «1 500 тг» и «1 500 000 тг», отказ на «скинь…» и фразы с «не», в том числе с ИИ-моделью, количество «на 2 латте» и отрицательная сумма — переспросить), пересчёт ₸→ZEC, ссылки ZIP-321, сверка оплат (полная, частичная, повторные переводы, один txid двум счетам, неизвестная версия, перевод, пропавший из мемпула), заказ из меню; смена курса между заказом и оплатой (30 000 ₸: 0.1 → 0.10033445 ZEC), устаревшее подтверждение, истечение и обновление счёта, поздняя оплата старого QR без двойного учёта, отказ без рыночного курса в реальном режиме, разделение папок демо и реального режима; QR на остаток после частичной оплаты; поддельный zingo-cli, который не подключается с первого раза и печатает отчёт синхронизации посреди ответа.
+  1. `cargo test` — 37 тестов: разбор фраз (RU/EN/KZ, тенге, «1 500 тг» и «1 500 000 тг», отказ на «скинь…» и фразы с «не», в том числе с ИИ-моделью, количество «на 2 латте» и отрицательная сумма — переспросить), пересчёт ₸→ZEC, ссылки ZIP-321, сверка оплат (полная, частичная, повторные переводы, один txid двум счетам, неизвестная версия, перевод, пропавший из мемпула), заказ из меню; смена курса между заказом и оплатой (30 000 ₸: 0.1 → 0.10033445 ZEC), устаревшее подтверждение, истечение и обновление счёта, поздняя оплата старого QR без двойного учёта, отказ без рыночного курса в реальном режиме, разделение папок демо и реального режима; QR на остаток после частичной оплаты; поддельный zingo-cli, который не подключается с первого раза и печатает отчёт синхронизации посреди ответа; распознавание кошелька только для просмотра.
   2. `cargo run -- serve`, открыть http://127.0.0.1:8080.
   3. В «Меню» нажать «Латте» два раза и «Самса», затем «Перейти к оплате» и «Подтвердить и получить QR-код».
   4. Нажать кнопку экрана покупателя (иконка монитора), потом «Оплатить (демо)».
   5. Написать «счёт на 1500 тг за латте», нажать Enter и подтвердить; затем написать «скинь 3 Маше».
 - **Expected results:**
-  1. `test result: ok. 36 passed`.
+  1. `test result: ok. 37 passed`.
   3. Подтверждение: 3 800 ₸, актуальный курс, сумма в ZEC, срок 05:00. После подтверждения — счёт с QR-кодом и обратным отсчётом.
   4. Экран покупателя показывает сумму и QR, после оплаты оба экрана показывают «Оплачено», продажа появляется в итогах дня и в разделе «Счета».
   5. Счёт на 1 500 ₸ с QR. На «скинь 3 Маше» касса отвечает, что переводы людям в ней не делаются.
@@ -171,9 +179,13 @@
 - https://testnet.zcashexplorer.app/transactions/08969dd70ce25b309ece4b013b39893df7c101cd5a8cb7d0c0c8dd28fac2608a
 - https://testnet.zcashexplorer.app/transactions/29249815b501256d704dfc5ea895435979231948c8180ac2b5283d5f3e6ffec5
 
+### Касса только с ключом просмотра (20 декабря 2026)
+
+Из кошелька кассы экспортировали ключ просмотра (UFVK) и создали из него новый кошелёк (`--viewkey`, `--birthday 4762016`). Касса на этом кошельке (`ZINGO_DATA_DIR=<папка>`) после синхронизации сама сверила все оплаченные счета из таблиц выше (`bb2swh`, `pgeufb`, `vf95uh`, `24u35c`) с заметками `INV:…`, а `status` показал «Ключи: только просмотр». Попытка подписать перевод с этого кошелька: `Failed to construct sending transaction. No unified spending key found for this account. No spend capability`.
+
 ## 7. Project Limitations
 
-- **Incomplete features:** курс ZEC/KZT берётся только с CoinGecko; если он недоступен дольше 5 минут, счёт в тенге не выставляется. Переплату касса показывает, но возвращает кассир вручную. Нет возвратов и отчёта для бухгалтерии. Нет входа для нескольких кассиров.
+- **Incomplete features:** курс ZEC/KZT берётся только с CoinGecko; если он недоступен дольше 5 минут, счёт в тенге не выставляется. Переплату касса показывает, но возвращает кассир вручную. Нет возвратов (в кошельке только для просмотра вернуть деньги можно только с кошелька владельца); для бухгалтерии есть выгрузка счетов в CSV. Нет входа для нескольких кассиров.
 - **Known issues:** кассир и покупатель работают с кассой на одном компьютере (сервер слушает только 127.0.0.1), входа кассира с паролем нет. Данные хранятся открытым JSON в папке кассы. Блок в Zcash ≈ 75 секунд, поэтому статус «Оплачено» появляется после того, как перевод увидит lightwalletd. Касса держит один `zingo-cli` запущенным в интерактивном режиме: первый запуск (подключение через Nym и синхронизация) занимает 1–3 минуты, дальше команды отвечают за секунды. Рассчитано на zingolib v9: в других версиях формат ответов может отличаться. Локальная модель Ollama необязательна и проверялась меньше, чем правила. Счёт получает статус «Оплачено», как только кошелёк увидел перевод (в том числе из mempool); подтверждение в блоке показывается отдельной пометкой «ждём блок», экраны обновляют её сами — для крупных сумм кассиру лучше дождаться блока.
 - **Security and privacy assumptions:** веб-касса слушает только `127.0.0.1` и не имеет входа по паролю — рассчитана на компьютер кассира. Ключи кошелька хранит `zingo-cli` в своей папке, касса их не видит. Раз в 2 минуты касса запрашивает курс у CoinGecko (запрос без данных о кассе, но CoinGecko видит IP). Курс ₸→ZEC — только пересчёт цены, а не расчёт в тенге. Демо-режим (`--wallet demo`) — имитация: баланс в файле, кнопка «Оплатить (демо)» не создаёт транзакций; настоящие платежи — только с `--wallet zingo`.
 

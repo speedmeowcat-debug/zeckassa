@@ -44,6 +44,11 @@ pub trait Wallet: Send {
     fn balance(&mut self) -> Result<u64>;
     /// Входящие переводы с заметками.
     fn incoming(&mut self) -> Result<Vec<Incoming>>;
+    /// Есть ли у кошелька ключ трат. Касса работает и без него: для приёма оплаты
+    /// достаточно ключа просмотра (UFVK). None — не знаем (демо-кошелёк без ключей).
+    fn can_spend(&mut self) -> Result<Option<bool>> {
+        Ok(None)
+    }
     /// Только демо: «клиент оплатил» — кладёт входящий перевод в кошелёк.
     fn simulate_incoming(&mut self, _zats: u64, _memo: &str) -> Result<String> {
         bail!("имитация оплаты есть только в демо-кошельке")
@@ -123,6 +128,7 @@ pub struct Zingo {
     pub addr: Option<String>,
     /// Баланс на 30 секунд.
     pub bal: Option<(Instant, u64)>,
+    spend: Option<bool>,
     sess: Option<Session>,
     last_sync: Option<Instant>,
 }
@@ -165,6 +171,7 @@ impl Zingo {
             server: env("ZINGO_SERVER").unwrap_or_else(|| "https://testnet.zec.rocks:443".into()),
             addr: None,
             bal: None,
+            spend: None,
             sess: None,
             last_sync: None,
         }
@@ -413,6 +420,11 @@ pub fn parse_incoming(v: &serde_json::Value) -> Vec<Incoming> {
 }
 
 /// Складывает confirmed_orchard/sapling строки из текста `balance`.
+/// Ответ `wallet_kind`: кошелёк из ключа просмотра (UFVK) тратить не может.
+pub fn parse_can_spend(v: &serde_json::Value) -> bool {
+    !v["kind"].as_str().unwrap_or_default().to_lowercase().contains("viewing key")
+}
+
 pub fn parse_balance(text: &str) -> u64 {
     text.lines()
         .filter_map(|l| {
@@ -452,6 +464,12 @@ impl Wallet for Zingo {
         self.bal = Some((Instant::now(), b));
         Ok(b)
     }
+    fn can_spend(&mut self) -> Result<Option<bool>> {
+        if self.spend.is_none() {
+            self.spend = Some(parse_can_spend(&first_json(&self.cmd("wallet_kind")?)?));
+        }
+        Ok(self.spend)
+    }
     fn incoming(&mut self) -> Result<Vec<Incoming>> {
         // Синхронизацию просим после ответа: её отчёт придёт в паузе между сверками,
         // а не посреди ответа на `messages`.
@@ -474,6 +492,13 @@ mod tests {
         assert_eq!(w.balance().unwrap(), 2 * ZAT_PER_ZEC + 5_000_000);
         assert_eq!(w.incoming().unwrap()[0].memo, "INV:abc латте");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tells_view_only_wallet() {
+        let kind = |k: &str| serde_json::json!({ "kind": k });
+        assert!(!parse_can_spend(&kind("Loaded from unified full viewing key")));
+        assert!(parse_can_spend(&kind("Loaded from mnemonic (seed or phrase)")));
     }
 
     #[test]
@@ -557,6 +582,7 @@ while read -r line; do
       echo '    "encoded_address": "utest1fake"'
       echo '  }'
       echo ']' ;;
+    wallet_kind*) printf '{\n  "kind": "Loaded from unified full viewing key",\n  "sapling": true\n}\n' ;;
     messages*) printf '{
   "value_transfers": [
     {"txid": "t1", "kind": "received", "value": 5, "memos": ["INV:abc"], "status": "Confirmed"}
@@ -587,6 +613,8 @@ done
         assert_eq!(z.address().unwrap(), "utest1fake");
         let inc = z.incoming().unwrap();
         assert_eq!((inc[0].txid.as_str(), inc[0].memo.as_str()), ("t1", "INV:abc"));
+        // кошелёк из ключа просмотра: касса видит оплаты, но тратить не может
+        assert_eq!(z.can_spend().unwrap(), Some(false));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

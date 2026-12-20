@@ -118,6 +118,11 @@ fn main() -> Result<()> {
         Cmd::Status => {
             let s = agent.status()?;
             println!("Кошелёк: {} ({})\nАдрес: {}\nБаланс: {} ZEC", s.wallet, s.network, s.address, s.balance);
+            match s.view_only {
+                Some(true) => println!("Ключи: только просмотр (UFVK) — касса видит оплаты, но потратить их не может"),
+                Some(false) => println!("Ключи: в кошельке кассы есть ключ трат. Безопаснее кошелёк только для просмотра (README, раздел 4)"),
+                None => {}
+            }
         }
         Cmd::Invoices => {
             agent.poll()?;
